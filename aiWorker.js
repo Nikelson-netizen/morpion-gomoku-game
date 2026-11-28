@@ -263,30 +263,13 @@ function scoreMove(grid, index, player, size) {
   return score;
 }
 
+
 function createDoubleThreat(grid, index, player, size) {
-  if (grid[index] != null) return false;
-
-  grid[index] = player;
-  const candidates = getCandidateMoves(grid, size, 2);
-
-  let strongThreats = 0;
-
-  for (const m of candidates) {
-    if (grid[m] != null) continue;
-
-    const s = scoreMove(grid, m, player, size);
-    if (s >= SCORE.OPEN_FOUR || isWinningMove(grid, m, player, size)) {
-      strongThreats++;
-      if (strongThreats >= 2) {
-        grid[index] = null;
-        return true;
-      }
-    }
-  }
-
-  grid[index] = null;
-  return false;
+  return countWinningEnds(
+    grid, index, player, size
+  ) >= 2;
 }
+
 
 function analyzeOpenLinesForMove(grid, index, player, size) {
   if (grid[index] != null) return null;
@@ -333,8 +316,13 @@ function analyzeOpenLinesForMove(grid, index, player, size) {
   return { openTwo, openThree, openFour };
 }
 
-function bestHeuristicMove(grid, ai, human, size, level) {
-  let candidates = getCandidateMoves(grid, size, 2);
+
+function bestHeuristicMove(
+  grid, ai, human, size, level, allowed = null
+) {
+  let candidates =
+    allowed ?? getCandidateMoves(grid, size, 2);
+
 
   if (candidates.length === 0) {
     return centerMove(grid, size) ?? randomMove(grid);
@@ -346,8 +334,15 @@ function bestHeuristicMove(grid, ai, human, size, level) {
   for (const i of candidates) {
     if (grid[i] != null) continue;
 
-    const attack = scoreMove(grid, i, ai, size);
-    const defend = scoreMove(grid, i, human, size);
+    
+const attack =
+  scoreMove(grid, i, ai, size) *
+  (AI_STYLE?.attack ?? 1);
+
+const defend =
+  scoreMove(grid, i, human, size) *
+  (AI_STYLE?.defend ?? 1);
+
 
     const aiLines = analyzeOpenLinesForMove(grid, i, ai, size);
     const huLines = analyzeOpenLinesForMove(grid, i, human, size);
@@ -405,6 +400,171 @@ function bestHeuristicMove(grid, ai, human, size, level) {
   return best;
 }
 
+
+// ==========================================
+// AMELIORATION TACTIQUE
+// ==========================================
+
+function countWinningEnds(grid, index, player, size) {
+  if (grid[index] != null) return 0;
+
+  const [r, c] = indexToRC(index, size);
+  const ends = new Set();
+
+  for (const [dr, dc] of DIRS) {
+    const line = lineString(
+      grid, r, c, dr, dc, player, size
+    );
+
+    for (let start = 0; start <= 4; start++) {
+      const part = line.slice(start, start + 5);
+
+      let stones = 0;
+      let empty = 0;
+
+      for (const ch of part) {
+        if (ch === "X") stones++;
+        if (ch === ".") empty++;
+      }
+
+      if (stones === 4 && empty === 1) {
+        const offset =
+          start + part.indexOf(".") - 4;
+
+        const rr = r + dr * offset;
+        const cc = c + dc * offset;
+
+        if (inBounds(rr, cc, size)) {
+          ends.add(rcToIndex(rr, cc, size));
+        }
+      }
+    }
+  }
+
+  return ends.size;
+}
+
+function getSafeCandidates(grid, ai, human, size) {
+  const candidates = getCandidateMoves(grid, size, 2);
+
+  // Chercher une double menace gagnante pour l'IA.
+  const attackForks = candidates.filter(i =>
+    countWinningEnds(grid, i, ai, size) >= 2
+  );
+
+  if (attackForks.length > 0) {
+    return attackForks;
+  }
+
+  // Identifier les menaces dangereuses du joueur.
+  const threats = candidates.filter(i =>
+    countWinningEnds(grid, i, human, size) >= 2
+  );
+
+  if (threats.length === 0) {
+    return candidates;
+  }
+
+  let best = [];
+  let minimum = Infinity;
+
+  // Simuler chaque défense possible.
+  for (const i of candidates) {
+    grid[i] = ai;
+
+    let remaining = 0;
+
+    for (const t of threats) {
+      if (
+        grid[t] == null &&
+        countWinningEnds(grid, t, human, size) >= 2
+      ) {
+        remaining++;
+      }
+    }
+
+    grid[i] = null;
+
+    if (remaining < minimum) {
+      minimum = remaining;
+      best = [];
+    }
+
+    if (remaining === minimum) {
+      best.push(i);
+    }
+  }
+
+  return best;
+}
+
+// ==========================================
+// STRATEGIES VARIABLES
+// ==========================================
+
+let AI_STYLE = null;
+let LAST_STONE_COUNT = -1;
+
+const AI_STYLES = [
+  { attack: 1.10, defend: 1.00 },
+  { attack: 1.00, defend: 1.15 },
+  { attack: 1.05, defend: 1.05 },
+  { attack: 1.15, defend: 1.00 },
+  { attack: 1.00, defend: 1.10 }
+];
+
+function updateAIStyle(grid) {
+  const stones = countStones(grid);
+
+  if (
+    AI_STYLE === null ||
+    stones <= 1 ||
+    stones < LAST_STONE_COUNT
+  ) {
+    AI_STYLE = AI_STYLES[
+      Math.floor(Math.random() * AI_STYLES.length)
+    ];
+  }
+
+  LAST_STONE_COUNT = stones;
+}
+
+// ==========================================
+// NIVEAU 1 AMELIORE
+// ==========================================
+
+function improvedBeginnerMove(
+  grid, ai, human, size, candidates
+) {
+  let best = null;
+  let bestScore = -Infinity;
+
+  for (const i of candidates) {
+    const attack = scoreMove(grid, i, ai, size);
+    const defend = scoreMove(grid, i, human, size);
+
+    const [r, c] = indexToRC(i, size);
+    const center = Math.floor(size / 2);
+
+    const distance =
+      Math.abs(r - center) +
+      Math.abs(c - center);
+
+    const total =
+      attack * 1.00 +
+      defend * 1.10 -
+      distance * 2;
+
+    if (total > bestScore) {
+      bestScore = total;
+      best = i;
+    }
+  }
+
+  return best;
+}
+
+
 self.onmessage = function (e) {
   const msg = e.data;
 
@@ -412,6 +572,10 @@ self.onmessage = function (e) {
     WORKER_SIZE = msg.size ?? 15;
     WORKER_AI = msg.ai ?? "white";
     WORKER_HUMAN = msg.human ?? "black";
+
+    AI_STYLE = null;
+    LAST_STONE_COUNT = -1;
+
     self.postMessage({ type: "inited" });
     return;
   }
@@ -421,49 +585,81 @@ self.onmessage = function (e) {
   const grid = msg.grid.slice();
   const ai = msg.ai ?? WORKER_AI;
   const human = msg.human ?? WORKER_HUMAN;
-  const level = msg.level ?? 1;
+
+  const level = Math.max(
+    1, Math.min(5, Math.trunc(Number(msg.level) || 1))
+  );
+
   const jobId = msg.jobId;
   const size = Math.sqrt(grid.length);
 
   let move = null;
 
+  updateAIStyle(grid);
+
+  // PRIORITE 1 : Gagner immediatement.
   move = findWinningMove(grid, ai, size);
+
   if (move != null) {
-    self.postMessage({ type: "move", jobId, move });
+    self.postMessage({
+      type: "move",
+      jobId,
+      move
+    });
     return;
   }
 
+  // PRIORITE 2 : Empecher une victoire humaine.
   move = findWinningMove(grid, human, size);
+
   if (move != null) {
-    self.postMessage({ type: "move", jobId, move });
+    self.postMessage({
+      type: "move",
+      jobId,
+      move
+    });
     return;
   }
 
+  // PREMIER COUP
   if (countStones(grid) === 0) {
     move = centerMove(grid, size);
-    self.postMessage({ type: "move", jobId, move });
+
+    self.postMessage({
+      type: "move",
+      jobId,
+      move
+    });
     return;
   }
 
+  // PRIORITE 3 : Protection tactique.
+  const allowed = getSafeCandidates(
+    grid, ai, human, size
+  );
+
+  // NIVEAU 1
   if (level === 1) {
-    move = nearMove(grid, size) ?? randomMove(grid);
-  } else if (level === 2) {
-    move = bestHeuristicMove(grid, ai, human, size, 2);
-  } else if (level === 3) {
-    move = bestHeuristicMove(grid, ai, human, size, 3);
-  } else if (level === 4) {
-    move = bestHeuristicMove(grid, ai, human, size, 4);
-  } else {
-    move = bestHeuristicMove(grid, ai, human, size, 5);
+    move = improvedBeginnerMove(
+      grid, ai, human, size, allowed
+    );
   }
 
-  if (move == null) {
+  // NIVEAUX 2 A 5
+  else {
+    move = bestHeuristicMove(
+      grid, ai, human, size, level, allowed
+    );
+  }
+
+  // SECURITE
+  if (move == null || grid[move] != null) {
     move = randomMove(grid);
   }
 
   self.postMessage({
     type: "move",
     jobId,
-    move,
+    move
   });
 };
