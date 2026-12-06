@@ -220,9 +220,105 @@ const challengeLevel = localStorage.getItem("challengeLevel");
 let lastResetMode = null;
 let firstPlayerBeforeChallenge = null;
 
+// Ranked : l'ordre est fixé par la manche, jamais par le sélecteur.
+const RANKED_OPENING_KEY = "gomokuRankedNextGameV1";
+let rankedOpeningRound = null;
+
+function isRankedOpeningMode() {
+  return modeSelect?.value === "challenge" &&
+    document.getElementById("challengeType")?.value === "ranked";
+}
+
+function getRankedNextGameNumber() {
+  const n = Number(localStorage.getItem(RANKED_OPENING_KEY));
+  return Number.isSafeInteger(n) && n >= 1 && n < Number.MAX_SAFE_INTEGER ? n : 1;
+}
+
 function getExplicitChallengeFirstPlayer() {
+  if (isRankedOpeningMode()) {
+    return getRankedNextGameNumber() % 2 === 1 ? "ai" : "human";
+  }
   return localStorage.getItem("challengeFirstPlayerExplicit") === "human"
     ? "human" : "ai";
+}
+
+function removeRankedOpeningNotice() {
+  document.getElementById("rankedOpeningNotice")?.remove();
+}
+
+function syncRankedOpeningControl() {
+  const ranked = isRankedOpeningMode();
+  const group = firstPlayerSelect?.closest(".control-group") || firstPlayerSelect?.parentElement;
+  if (group) {
+    group.id ||= "rankedFirstPlayerGroup";
+    const wasHidden = group.hasAttribute("data-ranked-opening-hidden");
+    group.toggleAttribute("data-ranked-opening-hidden", ranked);
+    if (ranked) {
+      group.style.setProperty("display", "none", "important");
+    } else if (wasHidden) {
+      if (modeSelect.value === "ai" || modeSelect.value === "challenge") {
+        group.style.removeProperty("display");
+      } else {
+        group.style.display = "none";
+      }
+    }
+  }
+  if (firstPlayerSelect) {
+    if (ranked && !firstPlayerSelect.hasAttribute("data-ranked-opening-disabled")) {
+      firstPlayerSelect.setAttribute("data-ranked-opening-disabled", String(firstPlayerSelect.disabled));
+      firstPlayerSelect.disabled = true;
+    } else if (!ranked && firstPlayerSelect.hasAttribute("data-ranked-opening-disabled")) {
+      firstPlayerSelect.disabled = firstPlayerSelect.getAttribute("data-ranked-opening-disabled") === "true";
+      firstPlayerSelect.removeAttribute("data-ranked-opening-disabled");
+    }
+  }
+  if (!ranked) removeRankedOpeningNotice();
+  if (!document.getElementById("rankedOpeningStyle")) {
+    const css = document.createElement("style");
+    css.id = "rankedOpeningStyle";
+    css.textContent = `
+      html body #rankedFirstPlayerGroup[data-ranked-opening-hidden],
+      html body .control-group.ai-tool[data-ranked-opening-hidden],
+      html body [data-ranked-opening-hidden] { display:none !important; }
+      #rankedOpeningNotice { position:absolute; left:50%; top:50%;
+        transform:translate(-50%,-50%); z-index:12; pointer-events:none;
+        width:max-content; max-width:86%; box-sizing:border-box;
+        text-align:center; padding:10px 18px; border-radius:13px;
+        background:rgba(20,35,60,.84); color:#fff; border:1px solid rgba(147,197,253,.85);
+        box-shadow:0 5px 18px rgba(0,0,0,.22); }
+      #rankedOpeningNotice[data-first="human"] { background:rgba(20,83,45,.84); border-color:#86efac; }
+      #rankedOpeningNotice .opening-game { font-size:11px; font-weight:700; letter-spacing:1px; }
+      #rankedOpeningNotice .opening-title { font-size:clamp(15px,4vw,23px); font-weight:800; margin:4px 0; }
+      #rankedOpeningNotice .opening-hint { font-size:12px; }
+      @media(prefers-reduced-motion:no-preference) {
+        #rankedOpeningNotice { animation:rankedOpeningGlow 2.4s ease-in-out infinite; }
+        @keyframes rankedOpeningGlow { 50% { box-shadow:0 5px 22px rgba(96,165,250,.48); } }
+      }`;
+    document.head.appendChild(css);
+  }
+}
+
+function showRankedOpeningNotice() {
+  removeRankedOpeningNotice();
+  if (!isRankedOpeningMode() || rankedOpeningRound?.first !== "human" || gameOver || grid.includes(HUMAN_PLAYER)) return;
+  const wrapper = document.getElementById("boardWrapper");
+  if (!wrapper) return;
+  const notice = document.createElement("div");
+  notice.id = "rankedOpeningNotice";
+  notice.dataset.first = rankedOpeningRound.first;
+  notice.setAttribute("role", "status");
+  notice.innerHTML = `<div class="opening-game">GAME ${rankedOpeningRound.number}</div>
+    <div class="opening-title">👤 YOU PLAY FIRST</div>
+    <div class="opening-hint">Place your first stone!</div>`;
+  wrapper.appendChild(notice);
+}
+
+function completeRankedOpeningRound() {
+  if (!isRankedOpeningMode() || !rankedOpeningRound || rankedOpeningRound.finished) return;
+  rankedOpeningRound.finished = true;
+  // Une manche abandonnée ou un rafraîchissement ne change pas l'ordre.
+  localStorage.setItem(RANKED_OPENING_KEY, String(Math.max(getRankedNextGameNumber(), rankedOpeningRound.number + 1)));
+  removeRankedOpeningNotice();
 }
 
 let challengeSessionActive = false;
@@ -1022,13 +1118,14 @@ if (total % 3 === 0) {
       if (typeof applyResult === "function") {
         window.__challengeRoundApplied = true;
         const result = {
-          aiStarted: firstPlayerSelect.value === "ai",
+          aiStarted: rankedOpeningRound ? rankedOpeningRound.first === "ai" : firstPlayerSelect.value === "ai",
           onlineGame: false,
           fastWin: false,
           aiLevel: aiSelect.value
         };
         console.log("[Ranked] Result:", humanWon ? "WIN" : "LOSS", winnerColor, result.aiLevel);
         applyResult(result);
+        completeRankedOpeningRound();
       } else {
         console.warn("[Ranked] Result not applied: invalid color or missing handler", winnerColor);
       }
@@ -1062,6 +1159,22 @@ resetButton.classList.add("play-again");
   challengeBtn.style.display = "none";
   challengeBtn.onclick = null;
 }
+}
+
+function finishRankedDrawIfFull() {
+  if (!isRankedOpeningMode() || gameOver || !grid.every(Boolean)) return false;
+  gameOver = true;
+  lockBoard();
+  winnerAlreadyCounted = true;
+  window.__challengeRoundApplied = true;
+  window.__rankedChallengeRoundFinished = true;
+  completeRankedOpeningRound();
+  status.textContent = "🤝 Draw — no points gained or lost.";
+  resetButton.textContent = "Play Again";
+  resetButton.classList.add("play-again");
+  resetButton.style.display = "inline-flex";
+  movePlayAgainToBoard(resetButton);
+  return true;
 }
 
 function updateTurnStatus() {
@@ -1515,7 +1628,8 @@ if (aiLevelGroup) {
 }
 
 if (firstPlayerGroup) {
-  firstPlayerGroup.style.display = "";
+  if (isRankedChallenge) firstPlayerGroup.style.setProperty("display", "none", "important");
+  else firstPlayerGroup.style.display = "";
 }
 }
 
@@ -1574,6 +1688,7 @@ if (resetBtn) {
     inviteBox.style.display = "none";
   }
 
+  syncRankedOpeningControl();
   const onlinePanel =
     document.querySelector(".online-panel");
 
@@ -1810,6 +1925,7 @@ if (
 }
 
   grid[i] = currentPlayer;
+  if (isRankedOpeningMode() && currentPlayer === HUMAN_PLAYER) removeRankedOpeningNotice();
   localMoveHistory.push(i);
   localUndoAvailable = true;
   placeStoneVisual(i, currentPlayer);
@@ -1835,6 +1951,7 @@ if (
     return;
   }
 
+  if (finishRankedDrawIfFull()) return;
   currentPlayer = currentPlayer === "black" ? "white" : "black";
   document.body.classList.toggle("white-turn", currentPlayer === "white");
   updateTurnStatus();
@@ -1873,6 +1990,7 @@ function handleAIMove(i) {
     return;
   }
 
+  if (finishRankedDrawIfFull()) return;
   currentPlayer = HUMAN_PLAYER;
   document.body.classList.toggle("white-turn", false);
   status.textContent = `Turn : ${currentBlackName}`;
@@ -3425,6 +3543,15 @@ function resetGame() {
     firstPlayerBeforeChallenge = null;
   }
   lastResetMode = nextMode;
+  removeRankedOpeningNotice();
+  if (isRankedOpeningMode()) {
+    const number = getRankedNextGameNumber();
+    rankedOpeningRound = { number, first: number % 2 === 1 ? "ai" : "human", finished: false };
+    firstPlayerSelect.value = rankedOpeningRound.first;
+  } else {
+    rankedOpeningRound = null;
+  }
+  syncRankedOpeningControl();
 
   // Invalider une réponse du Worker issue de la manche précédente.
   jobId++;
@@ -3518,6 +3645,7 @@ localUndoAvailable = false;
   winningLine = [];
   document.body.classList.remove("white-turn");
   buildBoard();
+  showRankedOpeningNotice();
 
   const shareContainer = document.getElementById("shareContainer");
   if (shareContainer) {
@@ -3538,7 +3666,7 @@ localUndoAvailable = false;
 
   if (
   (modeSelect.value === "ai" || modeSelect.value === "challenge") &&
-  firstPlayerSelect.value === "ai"
+  (isRankedOpeningMode() ? rankedOpeningRound?.first === "ai" : firstPlayerSelect.value === "ai")
 ) {
   currentPlayer = AI_PLAYER;
   status.textContent = "Turn : AI";
@@ -3746,6 +3874,10 @@ challengeRankedBtn?.addEventListener("click", () => {
 });
 
 firstPlayerSelect.addEventListener("change", () => {
+  if (isRankedOpeningMode()) {
+    firstPlayerSelect.value = rankedOpeningRound?.first || getExplicitChallengeFirstPlayer();
+    return;
+  }
   if (modeSelect.value === "challenge") {
     const first = firstPlayerSelect.value === "human" ? "human" : "ai";
     localStorage.setItem("challengeFirstPlayerExplicit", first);

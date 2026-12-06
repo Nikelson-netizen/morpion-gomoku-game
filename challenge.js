@@ -382,8 +382,9 @@ function getStoredChallengeAiLevel() {
 }
 
 function getStoredChallengeFirstPlayer() {
-  return localStorage.getItem("challengeFirstPlayerExplicit") === "human"
-    ? "human" : "ai";
+  const n = Number(localStorage.getItem("gomokuRankedNextGameV1"));
+  const number = Number.isSafeInteger(n) && n >= 1 && n < Number.MAX_SAFE_INTEGER ? n : 1;
+  return number % 2 === 1 ? "ai" : "human";
 }
 
 function getTypedPageName() {
@@ -505,6 +506,7 @@ function clearChallengeLocalStorageForGlobalReset() {
   localStorage.removeItem(STORAGE_KEY);
   localStorage.removeItem("challengeLevel");
   localStorage.removeItem("challengeResult");
+  localStorage.removeItem("gomokuRankedNextGameV1");
   localStorage.removeItem("challengePlayerId");
   localStorage.removeItem("challengePlayerName");
   localStorage.removeItem("playerName");
@@ -3841,11 +3843,8 @@ function bindChallengePageControls() {
           return;
         }
 
-        const first = pageFirstPlayerSelect.value === "human" ? "human" : "ai";
-        localStorage.setItem("challengeFirstPlayerExplicit", first);
-        localStorage.setItem("challengeFirstPlayer", first);
-
-        prepareNextChallengeRound();
+        // Ranked : aucun choix manuel ni réinitialisation de manche.
+        // script.js restaure le premier joueur de la manche en cours.
       }
     );
   }
@@ -4093,11 +4092,8 @@ if (shareChallengeBtn) {
       const level =
         getStoredChallengeAiLevel();
 
-      const first =
-        getStoredChallengeFirstPlayer();
-
       const shareUrl =
-        `https://gomoku-morpion-5-online.onrender.com/index.html?mode=ai&challenge=1&level=${encodeURIComponent(level)}&first=${encodeURIComponent(first)}`;
+        `https://gomoku-morpion-5-online.onrender.com/index.html?mode=ai&challenge=1&level=${encodeURIComponent(level)}`;
 
       const shareText =
         `🟢 I'm dominating Gomoku right now.
@@ -4552,15 +4548,9 @@ if (
     );
 }
 
-if (
-  urlParams.first &&
-  pageFirstPlayerSelect
-) {
-  pageFirstPlayerSelect.value =
-    urlParams.first;
-
-  localStorage.setItem("challengeFirstPlayerExplicit", urlParams.first);
-  localStorage.setItem("challengeFirstPlayer", urlParams.first);
+if (urlParams.first && pageFirstPlayerSelect && !urlParams.challenge &&
+    !isStandaloneChallengePage && pageModeSelect?.value !== "challenge") {
+  pageFirstPlayerSelect.value = urlParams.first;
 }
 
 if (
