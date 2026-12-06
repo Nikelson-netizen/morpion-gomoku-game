@@ -1,179 +1,309 @@
+
+"use strict";
+
+// Gomoku Online - connexion au moteur Gomoku AI Lab.
 let WORKER_SIZE = 15;
 let WORKER_AI = "white";
 let WORKER_HUMAN = "black";
 
-const DIRS = [
-  [1, 0],
+let AI_LAB_READY = false;
+let AI_LAB_ERROR = null;
+
+let activeStyle = null;
+let lastStoneCount = -1;
+let lastLevel = null;
+let lastColor = null;
+
+const previousStyles = new Map();
+
+// ============================================================
+// CHARGEMENT DU MOTEUR IA
+// ============================================================
+
+try {
+  importScripts(
+    "./ai/engine.js",
+    "./ai/tactics.js",
+    "./ai/patterns.js",
+    "./ai/threats.js",
+    "./ai/evaluation.js",
+    "./ai/search.js",
+    "./ai/threatSearch.js",
+    "./ai/styles.js",
+    "./ai/levels.js"
+  );
+
+  if (
+    BOARD_SIZE !== 15 ||
+    EMPTY !== 0 ||
+    BLACK !== 1 ||
+    WHITE !== 2 ||
+    typeof findBestLevelMove !== "function" ||
+    typeof getAILevelConfig !== "function" ||
+    typeof chooseLevelStyle !== "function" ||
+    typeof isValidPlayingStyle !== "function"
+  ) {
+    throw new Error("Incompatible AI Lab API");
+  }
+
+  AI_LAB_READY = true;
+
+  console.log("Gomoku AI Lab loaded successfully");
+
+} catch (error) {
+  AI_LAB_ERROR = error;
+
+  console.error("AI Lab loading error:", error);
+}
+
+// ============================================================
+// COMPATIBILITE ET VALIDATION
+// ============================================================
+
+function workerColor(value) {
+  if (value === 1) return "black";
+  if (value === 2) return "white";
+
+  return typeof value === "string"
+    ? value.trim().toLowerCase()
+    : null;
+}
+
+function workerEmpty(value) {
+  return (
+    value == null ||
+    value === "" ||
+    value === 0
+  );
+}
+
+function workerLegal(grid, index) {
+  return (
+    Number.isInteger(index) &&
+    index >= 0 &&
+    index < grid.length &&
+    workerEmpty(grid[index])
+  );
+}
+
+// ============================================================
+// GESTION DES STYLES DE JEU
+// ============================================================
+
+function workerResetStyle() {
+  activeStyle = null;
+  lastStoneCount = -1;
+  lastLevel = null;
+  lastColor = null;
+}
+
+function workerGameStyle(board, level, player) {
+  const stones = board.reduce(
+    (n, v) => n + Number(v !== EMPTY),
+    0
+  );
+
+  const key = `${level}:${player}`;
+
+  if (
+    activeStyle === null ||
+    stones <= lastStoneCount ||
+    lastLevel !== level ||
+    lastColor !== player
+  ) {
+    const style = chooseLevelStyle(
+      level,
+      previousStyles.get(key),
+      Math.random
+    );
+
+    activeStyle = isValidPlayingStyle(style)
+      ? style
+      : "BALANCED";
+
+    previousStyles.set(key, activeStyle);
+
+    console.log(
+      "[AI] New game - Level:",
+      level,
+      "- Style:",
+      activeStyle
+    );
+  }
+
+  lastStoneCount = stones;
+  lastLevel = level;
+  lastColor = player;
+
+  return activeStyle;
+}
+
+// ============================================================
+// SECOURS TACTIQUE AUTONOME
+// Ne depend d'aucun fichier du Lab.
+// ============================================================
+
+const WORKER_DIRS = [
   [0, 1],
+  [1, 0],
   [1, 1],
-  [1, -1],
+  [1, -1]
 ];
 
-const SCORE = {
-  WIN: 100000000,
-  OPEN_FOUR: 5000000,
-  FOUR: 1000000,
-  OPEN_THREE: 180000,
-  BROKEN_THREE: 70000,
-  THREE: 25000,
-  OPEN_TWO: 5000,
-  TWO: 1200,
-  ONE: 80,
-};
-
-function indexToRC(i, size) {
-  return [Math.floor(i / size), i % size];
+function workerInside(r, c) {
+  return (
+    r >= 0 &&
+    r < 15 &&
+    c >= 0 &&
+    c < 15
+  );
 }
 
-function rcToIndex(r, c, size) {
-  return r * size + c;
-}
+// ============================================================
+// DETECTION DES VICTOIRES IMMEDIATES
+// ============================================================
 
-function inBounds(r, c, size) {
-  return r >= 0 && c >= 0 && r < size && c < size;
-}
+function workerWouldWin(grid, index, color) {
+  const row = Math.floor(index / 15);
+  const col = index % 15;
 
-function countStones(grid) {
-  let n = 0;
-  for (let i = 0; i < grid.length; i++) {
-    if (grid[i] != null) n++;
-  }
-  return n;
-}
+  for (const [dr, dc] of WORKER_DIRS) {
+    let count = 1;
 
-function centerIndex(size) {
-  return rcToIndex(Math.floor(size / 2), Math.floor(size / 2), size);
-}
+    for (const sign of [-1, 1]) {
+      let r = row + sign * dr;
+      let c = col + sign * dc;
 
-function centerMove(grid, size) {
-  const c = centerIndex(size);
-  return grid[c] == null ? c : null;
-}
+      while (
+        workerInside(r, c) &&
+        grid[r * 15 + c] === color
+      ) {
+        count++;
 
-function getAllEmpty(grid) {
-  const arr = [];
-  for (let i = 0; i < grid.length; i++) {
-    if (grid[i] == null) arr.push(i);
-  }
-  return arr;
-}
+        r += sign * dr;
+        c += sign * dc;
+      }
+    }
 
-function randomMove(grid) {
-  const empty = getAllEmpty(grid);
-  if (empty.length === 0) return null;
-  return empty[(Math.random() * empty.length) | 0];
-}
-
-function countDir(grid, r, c, dr, dc, player, size) {
-  let n = 0;
-  r += dr;
-  c += dc;
-
-  while (inBounds(r, c, size) && grid[rcToIndex(r, c, size)] === player) {
-    n++;
-    r += dr;
-    c += dc;
+    if (count >= 5) {
+      return true;
+    }
   }
 
-  return n;
+  return false;
 }
 
-function maxLineAt(grid, index, player, size) {
-  const [r, c] = indexToRC(index, size);
-  let best = 1;
+// ============================================================
+// EVALUATION STRATEGIQUE DE SECOURS
+// ============================================================
 
-  for (const [dr, dc] of DIRS) {
-    const a = countDir(grid, r, c, dr, dc, player, size);
-    const b = countDir(grid, r, c, -dr, -dc, player, size);
-    best = Math.max(best, 1 + a + b);
-  }
+// Evalue les segments de cinq
+// passant par la case candidate.
 
-  return best;
-}
+function workerPotential(grid, index, color) {
+  const row = Math.floor(index / 15);
+  const col = index % 15;
 
-function isWinningMove(grid, index, player, size) {
-  if (grid[index] != null) return false;
-  grid[index] = player;
-  const ok = maxLineAt(grid, index, player, size) >= 5;
-  grid[index] = null;
-  return ok;
-}
+  const weights = [
+    0,
+    2,
+    12,
+    100,
+    3000,
+    1000000
+  ];
 
-function findWinningMove(grid, player, size, candidates = null) {
-  const arr = candidates || getAllEmpty(grid);
+  let score = 0;
 
-  for (const i of arr) {
-    if (grid[i] != null) continue;
+  for (const [dr, dc] of WORKER_DIRS) {
+    for (let offset = -4; offset <= 0; offset++) {
+      let count = 0;
+      let blocked = false;
 
-    grid[i] = player;
-    const win = maxLineAt(grid, i, player, size) >= 5;
-    grid[i] = null;
+      for (let k = 0; k < 5; k++) {
+        const r = row + (offset + k) * dr;
+        const c = col + (offset + k) * dc;
 
-    if (win) return i;
-  }
+        if (!workerInside(r, c)) {
+          blocked = true;
+          break;
+        }
 
-  return null;
-}
+        const i = r * 15 + c;
 
-function getCandidateMoves(grid, size, radius = 2) {
-  if (countStones(grid) === 0) {
-    return [centerIndex(size)];
-  }
+        const value =
+          i === index
+            ? color
+            : grid[i];
 
-  const set = new Set();
+        if (value === color) {
+          count++;
+        } else if (value !== null) {
+          blocked = true;
+          break;
+        }
+      }
 
-  for (let i = 0; i < grid.length; i++) {
-    if (grid[i] == null) continue;
-
-    const [r, c] = indexToRC(i, size);
-
-    for (let dr = -radius; dr <= radius; dr++) {
-      for (let dc = -radius; dc <= radius; dc++) {
-        const rr = r + dr;
-        const cc = c + dc;
-
-        if (!inBounds(rr, cc, size)) continue;
-
-        const idx = rcToIndex(rr, cc, size);
-        if (grid[idx] == null) set.add(idx);
+      if (!blocked) {
+        score += weights[count];
       }
     }
   }
 
-  return [...set];
+  return score;
 }
 
-function nearMove(grid, size) {
-  const candidates = getCandidateMoves(grid, size, 2);
-  if (candidates.length === 0) return null;
+// ============================================================
+// CHOISIR UN COUP DE SECOURS INTELLIGENT
+// ============================================================
 
-  const centerR = Math.floor(size / 2);
-  const centerC = Math.floor(size / 2);
+function workerFallback(grid, ai, human) {
+  const empty = [];
+
+  for (let i = 0; i < grid.length; i++) {
+    if (workerLegal(grid, i)) {
+      empty.push(i);
+    }
+  }
+
+  if (!empty.length) {
+    return null;
+  }
+
+  // Priorite 1 : gagner immediatement.
+
+  for (const i of empty) {
+    if (workerWouldWin(grid, i, ai)) {
+      return i;
+    }
+  }
+
+  // Priorite 2 : bloquer une victoire adverse.
+
+  for (const i of empty) {
+    if (workerWouldWin(grid, i, human)) {
+      return i;
+    }
+  }
+
+  // Priorite 3 : attaque, defense et position.
 
   let best = null;
   let bestScore = -Infinity;
 
-  for (const i of candidates) {
-    const [r, c] = indexToRC(i, size);
+  for (const i of empty) {
+    const row = Math.floor(i / 15);
+    const col = i % 15;
 
-    let localScore = 0;
+    const center =
+      14 -
+      Math.abs(row - 7) -
+      Math.abs(col - 7);
 
-    for (let dr = -2; dr <= 2; dr++) {
-      for (let dc = -2; dc <= 2; dc++) {
-        if (dr === 0 && dc === 0) continue;
-
-        const rr = r + dr;
-        const cc = c + dc;
-
-        if (!inBounds(rr, cc, size)) continue;
-
-        const v = grid[rcToIndex(rr, cc, size)];
-        if (v != null) localScore += 10;
-      }
-    }
-
-    const distCenter = Math.abs(r - centerR) + Math.abs(c - centerC);
-    const score = localScore - distCenter;
+    const score =
+      workerPotential(grid, i, ai) +
+      1.35 * workerPotential(grid, i, human) +
+      0.1 * center;
 
     if (score > bestScore) {
       bestScore = score;
@@ -184,286 +314,332 @@ function nearMove(grid, size) {
   return best;
 }
 
-function lineString(grid, r, c, dr, dc, player, size) {
-  let s = "";
+// ============================================================
+// MOTEUR PRINCIPAL
+// ============================================================
 
-  for (let k = -4; k <= 4; k++) {
-    const rr = r + dr * k;
-    const cc = c + dc * k;
+function workerDecision(msg) {
+  const started = performance.now();
 
-    if (!inBounds(rr, cc, size)) {
-      s += "#";
-      continue;
-    }
+  // ----------------------------------------------------------
+  // VERIFICATION DU NIVEAU
+  // ----------------------------------------------------------
 
-    const idx = rcToIndex(rr, cc, size);
-    const v = grid[idx];
-
-    if (rr === r && cc === c) {
-      s += "X";
-    } else if (v === player) {
-      s += "X";
-    } else if (v == null) {
-      s += ".";
-    } else {
-      s += "O";
-    }
-  }
-
-  return s;
-}
-
-function scorePatternString(str) {
-  if (str.includes("XXXXX")) return SCORE.WIN;
-
-  if (str.includes(".XXXX.")) return SCORE.OPEN_FOUR;
+  let level = Number(msg.level);
 
   if (
-    str.includes("XXXX.") ||
-    str.includes(".XXXX") ||
-    str.includes("XXX.X") ||
-    str.includes("XX.XX") ||
-    str.includes("X.XXX")
-  ) return SCORE.FOUR;
+    !Number.isInteger(level) ||
+    level < 1 ||
+    level > 5
+  ) {
+    level = 1;
+  }
 
-  if (str.includes(".XXX.")) return SCORE.OPEN_THREE;
+  // ----------------------------------------------------------
+  // VERIFICATION DES COULEURS
+  // ----------------------------------------------------------
+
+  const ai = workerColor(
+    msg.ai ?? WORKER_AI
+  );
+
+  const human = workerColor(
+    msg.human ?? WORKER_HUMAN
+  );
+
+  const validColor = c =>
+    c === "black" || c === "white";
+
+  // ----------------------------------------------------------
+  // VALIDATION DU PLATEAU
+  // ----------------------------------------------------------
 
   if (
-    str.includes(".XX.X.") ||
-    str.includes(".X.XX.") ||
-    str.includes("XX..X") ||
-    str.includes("X..XX")
-  ) return SCORE.BROKEN_THREE;
+    !Array.isArray(msg.grid) ||
+    msg.grid.length !== 225 ||
+    WORKER_SIZE !== 15 ||
+    !validColor(ai) ||
+    !validColor(human) ||
+    ai === human ||
+    !msg.grid.every(
+      v =>
+        workerEmpty(v) ||
+        validColor(workerColor(v))
+    )
+  ) {
+    console.error(
+      "[AI] Invalid grid or player configuration"
+    );
 
-  if (
-    str.includes("XXX..") ||
-    str.includes("..XXX") ||
-    str.includes(".XX.") ||
-    str.includes(".X.X.")
-  ) return SCORE.THREE;
-
-  if (str.includes("XX..") || str.includes("..XX")) return SCORE.OPEN_TWO;
-
-  if (str.includes(".X.")) return SCORE.ONE;
-
-  return 0;
-}
-
-function scoreMove(grid, index, player, size) {
-  if (grid[index] != null) return -Infinity;
-
-  const [r, c] = indexToRC(index, size);
-  let score = 0;
-
-  for (const [dr, dc] of DIRS) {
-    const str = lineString(grid, r, c, dr, dc, player, size);
-    score += scorePatternString(str);
+    return {
+      move: null,
+      reason: "INVALID_INPUT",
+      style: null,
+      fallback: false,
+      level
+    };
   }
 
-  return score;
-}
+  const grid = msg.grid.map(
+    v =>
+      workerEmpty(v)
+        ? null
+        : workerColor(v)
+  );
 
-function createDoubleThreat(grid, index, player, size) {
-  if (grid[index] != null) return false;
+  // Plateau plein.
 
-  grid[index] = player;
-  const candidates = getCandidateMoves(grid, size, 2);
-
-  let strongThreats = 0;
-
-  for (const m of candidates) {
-    if (grid[m] != null) continue;
-
-    const s = scoreMove(grid, m, player, size);
-    if (s >= SCORE.OPEN_FOUR || isWinningMove(grid, m, player, size)) {
-      strongThreats++;
-      if (strongThreats >= 2) {
-        grid[index] = null;
-        return true;
-      }
-    }
+  if (grid.every(v => v !== null)) {
+    return {
+      move: null,
+      reason: "BOARD_FULL",
+      style: null,
+      fallback: false,
+      level
+    };
   }
 
-  grid[index] = null;
-  return false;
-}
+  let style = null;
+  let budgetMs = null;
+  let errorReason = "LAB_NOT_READY";
 
-function analyzeOpenLinesForMove(grid, index, player, size) {
-  if (grid[index] != null) return null;
+  // ==========================================================
+  // UTILISATION DU MOTEUR GOMOKU AI LAB
+  // ==========================================================
 
-  grid[index] = player;
+  if (AI_LAB_READY) {
+    try {
 
-  let openTwo = 0;
-  let openThree = 0;
-  let openFour = 0;
+      // Conversion du plateau vers le format du Lab.
 
-  for (const [dr, dc] of DIRS) {
-    const [r, c] = indexToRC(index, size);
+      const board = grid.map(
+        v =>
+          v === null
+            ? EMPTY
+            : v === "black"
+              ? BLACK
+              : WHITE
+      );
 
-    let left = 0;
-    let rr = r - dr;
-    let cc = c - dc;
-    while (inBounds(rr, cc, size) && grid[rcToIndex(rr, cc, size)] === player) {
-      left++;
-      rr -= dr;
-      cc -= dc;
-    }
-    const leftOpen = inBounds(rr, cc, size) && grid[rcToIndex(rr, cc, size)] == null;
+      const player =
+        ai === "black"
+          ? BLACK
+          : WHITE;
 
-    let right = 0;
-    rr = r + dr;
-    cc = c + dc;
-    while (inBounds(rr, cc, size) && grid[rcToIndex(rr, cc, size)] === player) {
-      right++;
-      rr += dr;
-      cc += dc;
-    }
-    const rightOpen = inBounds(rr, cc, size) && grid[rcToIndex(rr, cc, size)] == null;
+      // Recuperation de la configuration officielle.
 
-    const total = 1 + left + right;
-    const isOpen = leftOpen && rightOpen;
+      const config = getAILevelConfig(level);
 
-    if (isOpen && total === 2) openTwo++;
-    if (isOpen && total === 3) openThree++;
-    if (isOpen && total === 4) openFour++;
-  }
-
-  grid[index] = null;
-
-  return { openTwo, openThree, openFour };
-}
-
-function bestHeuristicMove(grid, ai, human, size, level) {
-  let candidates = getCandidateMoves(grid, size, 2);
-
-  if (candidates.length === 0) {
-    return centerMove(grid, size) ?? randomMove(grid);
-  }
-
-  let best = null;
-  let bestScore = -Infinity;
-
-  for (const i of candidates) {
-    if (grid[i] != null) continue;
-
-    const attack = scoreMove(grid, i, ai, size);
-    const defend = scoreMove(grid, i, human, size);
-
-    const aiLines = analyzeOpenLinesForMove(grid, i, ai, size);
-    const huLines = analyzeOpenLinesForMove(grid, i, human, size);
-
-    let total = 0;
-
-    if (level === 1) {
-      total = attack * 0.55 + defend * 0.45;
-    } else if (level === 2) {
-      total = attack * 0.90 + defend * 1.05;
-    } else if (level === 3) {
-      total = attack * 1.20 + defend * 1.10;
-    } else if (level === 4) {
-      total = attack * 1.25 + defend * 1.20;
-    } else {
-      total = attack * 1.35 + defend * 1.25;
-    }
-
-    if (aiLines) {
-      total += aiLines.openTwo * (level >= 5 ? 14000 : level >= 4 ? 9000 : 2500);
-      total += aiLines.openThree * (level >= 5 ? 140000 : level >= 4 ? 90000 : 25000);
-      total += aiLines.openFour * (level >= 5 ? 1400000 : level >= 4 ? 900000 : 250000);
-
-      if (aiLines.openTwo >= 2) {
-        total += (level >= 5 ? 60000 : level >= 4 ? 30000 : 8000);
+      if (
+        !config ||
+        !Number.isFinite(config.timeMs)
+      ) {
+        throw new Error("Missing level config");
       }
 
-      if (aiLines.openThree >= 2) {
-        total += (level >= 5 ? 350000 : level >= 4 ? 180000 : 50000);
+      // ------------------------------------------------------
+      // STYLE PERSISTANT
+      // ------------------------------------------------------
+
+      style = workerGameStyle(
+        board,
+        level,
+        player
+      );
+
+      // ------------------------------------------------------
+      // BUDGET DE REFLEXION
+      //
+      // Niveau 1 : 120 ms
+      // Niveau 2 : 400 ms
+      // Niveau 3 : 850 ms
+      // Niveau 4 : 1800 ms
+      // Niveau 5 : 3000 ms
+      //
+      // Les anciens budgets de script.js
+      // ne peuvent pas diminuer ceux du Lab.
+      // ------------------------------------------------------
+
+      const requested = Number(msg.thinkMs);
+
+      budgetMs = Math.max(
+        config.timeMs,
+        Number.isFinite(requested)
+          ? requested
+          : 0
+      );
+
+      // ------------------------------------------------------
+      // CALCUL DU MEILLEUR COUP
+      // ------------------------------------------------------
+
+      const result = findBestLevelMove(
+        board,
+        player,
+        level,
+        {
+          style,
+          random: Math.random,
+          timeMs: budgetMs
+        }
+      );
+
+      // ------------------------------------------------------
+      // CONVERSION DU RESULTAT
+      // ------------------------------------------------------
+
+      let move =
+        Number.isInteger(result?.index)
+          ? result.index
+          : null;
+
+      if (
+        move === null &&
+        Number.isInteger(result?.row) &&
+        Number.isInteger(result?.col) &&
+        workerInside(result.row, result.col)
+      ) {
+        move =
+          result.row * 15 +
+          result.col;
       }
+
+      // ------------------------------------------------------
+      // VALIDATION FINALE DU COUP
+      // ------------------------------------------------------
+
+      if (workerLegal(grid, move)) {
+        return {
+          move,
+          level,
+          style,
+          budgetMs,
+
+          reason:
+            typeof result.reason === "string"
+              ? result.reason
+              : "LAB_MOVE",
+
+          depth:
+            Number.isInteger(result.depth)
+              ? result.depth
+              : null,
+
+          elapsedMs:
+            Math.round(
+              performance.now() - started
+            ),
+
+          fallback: false
+        };
+      }
+
+      errorReason = "INVALID_LAB_MOVE";
+
+    } catch (error) {
+      errorReason = "AI_ERROR";
+
+      console.error(
+        "[AI] Calculation error:",
+        error
+      );
     }
 
-    if (huLines) {
-      total += huLines.openTwo * (level >= 5 ? 10000 : level >= 4 ? 7000 : 2000);
-      total += huLines.openThree * (level >= 5 ? 100000 : level >= 4 ? 70000 : 20000);
-      total += huLines.openFour * (level >= 5 ? 1000000 : level >= 4 ? 700000 : 200000);
-    }
-
-    if (createDoubleThreat(grid, i, ai, size)) total += 900000;
-    if (createDoubleThreat(grid, i, human, size)) total += 850000;
-
-    const [r, c] = indexToRC(i, size);
-    const cr = Math.floor(size / 2);
-    const cc = Math.floor(size / 2);
-    const distCenter = Math.abs(r - cr) + Math.abs(c - cc);
-
-    total -= distCenter * (level >= 3 ? 4 : 2);
-
-    if (total > bestScore) {
-      bestScore = total;
-      best = i;
-    }
+  } else {
+    console.error(
+      "[AI] Lab unavailable:",
+      AI_LAB_ERROR
+    );
   }
 
-  return best;
+  // ==========================================================
+  // SECOURS EN CAS D'ERREUR
+  // ==========================================================
+
+  const move = workerFallback(
+    grid,
+    ai,
+    human
+  );
+
+  return {
+    move,
+    level,
+    style,
+    budgetMs,
+
+    reason: errorReason,
+
+    elapsedMs:
+      Math.round(
+        performance.now() - started
+      ),
+
+    fallback: true
+  };
 }
 
-self.onmessage = function (e) {
-  const msg = e.data;
+// ============================================================
+// COMMUNICATION AVEC SCRIPT.JS
+// ============================================================
+
+self.onmessage = function(event) {
+  const msg = event.data || {};
+
+  // ----------------------------------------------------------
+  // INITIALISATION
+  // ----------------------------------------------------------
 
   if (msg.type === "init") {
     WORKER_SIZE = msg.size ?? 15;
     WORKER_AI = msg.ai ?? "white";
     WORKER_HUMAN = msg.human ?? "black";
-    self.postMessage({ type: "inited" });
+
+    workerResetStyle();
+    previousStyles.clear();
+
+    self.postMessage({
+      type: "inited",
+
+      ready:
+        AI_LAB_READY &&
+        WORKER_SIZE === 15
+    });
+
     return;
   }
 
-  if (msg.type !== "think") return;
+  // Ignorer les messages inconnus.
 
-  const grid = msg.grid.slice();
-  const ai = msg.ai ?? WORKER_AI;
-  const human = msg.human ?? WORKER_HUMAN;
-  const level = msg.level ?? 1;
-  const jobId = msg.jobId;
-  const size = Math.sqrt(grid.length);
-
-  let move = null;
-
-  move = findWinningMove(grid, ai, size);
-  if (move != null) {
-    self.postMessage({ type: "move", jobId, move });
+  if (msg.type !== "think") {
     return;
   }
 
-  move = findWinningMove(grid, human, size);
-  if (move != null) {
-    self.postMessage({ type: "move", jobId, move });
-    return;
-  }
+  // ----------------------------------------------------------
+  // CALCUL DU COUP
+  // ----------------------------------------------------------
 
-  if (countStones(grid) === 0) {
-    move = centerMove(grid, size);
-    self.postMessage({ type: "move", jobId, move });
-    return;
-  }
+  const result = workerDecision(msg);
 
-  if (level === 1) {
-    move = nearMove(grid, size) ?? randomMove(grid);
-  } else if (level === 2) {
-    move = bestHeuristicMove(grid, ai, human, size, 2);
-  } else if (level === 3) {
-    move = bestHeuristicMove(grid, ai, human, size, 3);
-  } else if (level === 4) {
-    move = bestHeuristicMove(grid, ai, human, size, 4);
-  } else {
-    move = bestHeuristicMove(grid, ai, human, size, 5);
-  }
+  // ----------------------------------------------------------
+  // DIAGNOSTIC DANS LA CONSOLE
+  // ----------------------------------------------------------
 
-  if (move == null) {
-    move = randomMove(grid);
-  }
+  const log =
+    result.fallback ||
+    result.reason === "INVALID_INPUT"
+      ? console.warn
+      : console.log;
+
+  log("[AI]", result);
+
+  // ----------------------------------------------------------
+  // ENVOI DU COUP A SCRIPT.JS
+  // ----------------------------------------------------------
 
   self.postMessage({
     type: "move",
-    jobId,
-    move,
+    jobId: msg.jobId,
+    ...result
   });
 };

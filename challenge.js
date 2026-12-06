@@ -382,10 +382,8 @@ function getStoredChallengeAiLevel() {
 }
 
 function getStoredChallengeFirstPlayer() {
-  return (
-    localStorage.getItem("challengeFirstPlayer") ||
-    "human"
-  );
+  return localStorage.getItem("challengeFirstPlayerExplicit") === "human"
+    ? "human" : "ai";
 }
 
 function getTypedPageName() {
@@ -935,31 +933,22 @@ function inspectGuestChallengeConflict(
     changes.lossesDifference
   ];
 
-  if (
-    !differences.every(
-      (value) =>
-        Number.isSafeInteger(value) &&
-        value >= 0
-    )
-  ) {
+  // wins est désormais un solde de progression, pas un total historique.
+  // Un delta négatif est valide; seuls les deltas de défaites sont monotones.
+  if (!differences.every(Number.isSafeInteger) ||
+      serverLossesDifference < 0 || changes.lossesDifference < 0) {
     return null;
   }
 
-  const serverGames =
-    serverWinsDifference +
-    serverLossesDifference;
-
-  const localGames =
-    changes.winsDifference +
-    changes.lossesDifference;
-
+  const serverChanged = serverWinsDifference !== 0 || serverLossesDifference > 0;
+  const localChanged = changes.winsDifference !== 0 || changes.lossesDifference > 0;
   return {
     level: cleanLevel,
-    serverGames,
-    localGames,
-    concurrentChanges:
-      serverGames > 0 &&
-      localGames > 0
+    serverWinsDifference,
+    serverLossesDifference,
+    localWinsDifference: changes.winsDifference,
+    localLossesDifference: changes.lossesDifference,
+    concurrentChanges: serverChanged && localChanged
   };
 }
 
@@ -1389,6 +1378,17 @@ function getWinsNeededForNextLevel(level) {
   );
 }
 
+// La barre représente le déblocage du prochain niveau IA, pas le rang en points.
+function getChallengeUnlockProgress(level, wins) {
+  const cleanLevel = normalizeLevel(level);
+  if (cleanLevel === "5") return 100;
+  const required = getWinsNeededForNextLevel(cleanLevel);
+  if (!required) return 0;
+  return Math.max(0, Math.min(100,
+    Math.round((Number(wins || 0) / required) * 100)
+  ));
+}
+
 function checkChallengeLevelUp(level) {
   const cleanLevel = normalizeLevel(level);
 
@@ -1602,7 +1602,7 @@ function renderProfile() {
 
   const displayProgress =
     hasRealPlayer
-      ? getProgressPercent(stats.points)
+      ? getChallengeUnlockProgress(getCurrentChallengeLevel(), stats.wins)
       : 0;
 
   if (challengePlayerName) {
@@ -1829,15 +1829,23 @@ function renderLeaderboard() {
       item.className =
         "leaderboard-item";
 
+      const podiumIcons = ["👑", "🥈", "🥉"];
+      const podiumRank = index + 1;
+      if (podiumRank <= 3) {
+        item.classList.add(`lb-podium-${podiumRank}`);
+      }
+
       item.innerHTML = `
         <div class="lb-left">
-          <div class="rank-badge">
-            ${index + 1}
+          <div class="rank-badge" aria-label="Rank ${podiumRank}">
+            ${podiumRank <= 3
+              ? `<span class="lb-podium-icon" aria-hidden="true">${podiumIcons[index]}</span><span class="lb-podium-number">${podiumRank}</span>`
+              : podiumRank}
           </div>
 
           <div>
             <div class="lb-name">
-              ${player.name}
+              
             </div>
 
             <div class="lb-sub">
@@ -1861,6 +1869,8 @@ function renderLeaderboard() {
           ${player.points} pts
         </div>
       `;
+
+      item.querySelector(".lb-name").textContent = String(player.name);
 
       leaderboardList.appendChild(
         item
@@ -2124,35 +2134,8 @@ function getChallengeVictoryMotivation(
   };
 }
 
-async function openLeaderboardTemporarily() {
-  const activeAd =
-  window.__gomokuInterstitialPromise;
-
-if (
-  activeAd &&
-  typeof activeAd.then === "function"
-) {
-  console.log(
-    "🏆 Leaderboard waiting for ad..."
-  );
-
-  try {
-    await activeAd;
-  } catch (error) {
-    console.warn(
-      "Ad wait failed:",
-      error
-    );
-  }
-
-  await new Promise((resolve) => {
-    setTimeout(resolve, 300);
-  });
-
-  console.log(
-    "🏆 Ad finished — opening leaderboard"
-  );
-}
+function openLeaderboardTemporarily(token) {
+  if (token !== challengeResultToken || !isRankedChallengeActive()) return;
   if (!leaderboardList) {
     console.warn(
       "Leaderboard list not found."
@@ -2257,6 +2240,7 @@ if (
     "important"
   );
 
+  const wasOpen = leaderboardCard.classList.contains("open");
   leaderboardCard.classList.add(
     "open"
   );
@@ -2265,7 +2249,8 @@ if (
    * Aller automatiquement
    * vers le leaderboard.
    */
-  setTimeout(() => {
+  challengeResultScrollTimer = setTimeout(() => {
+    if (token !== challengeResultToken) return;
     leaderboardCard.scrollIntoView({
       behavior: "smooth",
       block: "center"
@@ -2279,11 +2264,8 @@ if (
   /*
    * Restaurer son état après 5 secondes.
    */
-  window.__challengeLeaderboardCloseTimer =
-    setTimeout(() => {
-      leaderboardCard.classList.remove(
-        "open"
-      );
+  challengeResultRestore = () => {
+      if (!wasOpen) leaderboardCard.classList.remove("open");
 
       leaderboardCard.hidden =
         oldCardHidden;
@@ -2312,7 +2294,13 @@ if (
           oldListStyle
         );
       }
-    }, 5000);
+    };
+  window.__challengeLeaderboardCloseTimer = setTimeout(() => {
+    if (token !== challengeResultToken) return;
+    const restore = challengeResultRestore;
+    challengeResultRestore = null;
+    if (restore) restore();
+  }, 5000);
 }
 
 function showChallengeLevelUpNotice(newLevel) {
@@ -2375,89 +2363,165 @@ function showChallengeLevelUpNotice(newLevel) {
   }, 2500);
 }
 
-function showChallengeMotivation(
-  pointsWon
-) {
-  /*
-   * Retirer un ancien message
-   * s'il est encore affiché.
-   */
-  const oldMessage =
-    document.getElementById(
-      "challengeMotivationToast"
-    );
+// Presentation only: never modifies match statistics.
+var challengeResultToken = 0;
+var challengeResultTimer = null;
+var challengeResultScrollTimer = null;
+var challengeResultRestore = null;
+var challengeResultAudio = null;
+var challengeResultNotes = [];
+var challengeSoundBuffers = new Map();
+var challengeSoundLoads = new Map();
+const challengeSoundNames = ["victory", "defeat", "level-up", "winning-streak", "champion"];
+function loadChallengeSound(name) {
+  const ctx = challengeResultAudio;
+  if (!ctx || challengeSoundLoads.has(name)) return;
+  const task = fetch(`/sounds/${name}.mp3`)
+    .then(response => { if (!response.ok) throw new Error("Sound unavailable"); return response.arrayBuffer(); })
+    .then(data => ctx.decodeAudioData(data))
+    .then(buffer => challengeSoundBuffers.set(name, buffer))
+    .catch(() => { challengeSoundLoads.delete(name); });
+  challengeSoundLoads.set(name, task);
+}
 
-  if (oldMessage) {
-    oldMessage.remove();
+function cancelChallengeResultPresentation() {
+  challengeResultToken++;
+  clearTimeout(challengeResultTimer);
+  clearTimeout(challengeResultScrollTimer);
+  clearTimeout(window.__challengeLeaderboardCloseTimer);
+  if (challengeResultRestore) {
+    const restore = challengeResultRestore;
+    challengeResultRestore = null;
+    restore();
   }
+  document.getElementById("challengeMotivationToast")?.remove();
+  for (const note of challengeResultNotes || []) {
+    try { note.stop(); } catch (_) {}
+  }
+  challengeResultNotes = [];
+}
 
-  const motivation =
-    getChallengeVictoryMotivation(
-      pointsWon
-    );
-
-  const toast =
-    document.createElement("div");
-
-  toast.id =
-    "challengeMotivationToast";
-
-  toast.textContent =
-    `${motivation.emoji} ${motivation.message}`;
-
-  /*
-   * Aucun changement HTML/CSS requis.
-   * Le message est créé directement
-   * par JavaScript.
-   */
-  Object.assign(
-    toast.style,
-    {
-      position: "fixed",
-      left: "50%",
-      top: "80px",
-      transform:
-        "translateX(-50%)",
-      zIndex: "99999",
-      maxWidth: "90%",
-      padding:
-        "14px 20px",
-      borderRadius:
-        "14px",
-      background:
-        "rgba(17, 24, 39, 0.95)",
-      color:
-        "#ffffff",
-      fontSize:
-        "16px",
-      fontWeight:
-        "700",
-      textAlign:
-        "center",
-      boxShadow:
-        "0 8px 30px rgba(0,0,0,0.25)"
+// Unlock sound on a real player gesture (required on many mobile browsers).
+function unlockChallengeResultAudio() {
+  if (!isRankedChallengeActive()) return;
+  try {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return;
+    if (!challengeResultAudio) challengeResultAudio = new AudioContextClass();
+    if (challengeResultAudio.state !== "running" && challengeResultAudio.state !== "closed") {
+      challengeResultAudio.resume().catch(() => {});
     }
-  );
+    challengeSoundNames.forEach(loadChallengeSound);
+  } catch (_) {}
+}
+document.addEventListener("pointerdown", unlockChallengeResultAudio, true);
+document.addEventListener("keydown", unlockChallengeResultAudio, true);
+pageResetButton?.addEventListener("click", cancelChallengeResultPresentation, true);
 
-  document.body.appendChild(
-    toast
-  );
+function playChallengeResultSound(won, cue, token) {
+  const ctx = challengeResultAudio;
+  if (!ctx) return;
+  const play = () => {
+    if (token !== challengeResultToken || !isRankedChallengeActive() || ctx.state !== "running" || !document.getElementById("challengeMotivationToast")) return;
+    const buffer = challengeSoundBuffers.get(cue);
+    if (!buffer) { playChallengeFallbackSound(won); return; }
+    try {
+      const source = ctx.createBufferSource();
+      const gain = ctx.createGain();
+      source.buffer = buffer;
+      gain.gain.value = 0.38;
+      source.connect(gain); gain.connect(ctx.destination);
+      challengeResultNotes.push(source);
+      source.onended = () => { source.disconnect(); gain.disconnect(); challengeResultNotes = challengeResultNotes.filter(note => note !== source); };
+      source.start();
+    } catch (_) { playChallengeFallbackSound(won); }
+  };
+  if (ctx.state === "running") play();
+  else if (ctx.state !== "closed") ctx.resume().then(play).catch(() => {});
+}
 
-  /*
-   * Ouvrir le classement en même temps.
-   */
-  setTimeout(() => {
-    openLeaderboardTemporarily();
-  }, 200);
+function playChallengeFallbackSound(won) {
+  try {
+    const ctx = challengeResultAudio;
+    if (!ctx || ctx.state !== "running") return;
+    const notes = won ? [523.25, 659.25, 783.99, 1046.5] : [392, 329.63, 440];
+    notes.forEach((frequency, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const t = ctx.currentTime + i * 0.15;
+      osc.type = "sine";
+      osc.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(0.055, t + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.23);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      challengeResultNotes.push(osc);
+      osc.onended = () => { osc.disconnect(); gain.disconnect(); challengeResultNotes = challengeResultNotes.filter(note => note !== osc); };
+      osc.start(t);
+      osc.stop(t + 0.25);
+    });
+  } catch (_) { /* Audio must never block the game. */ }
+}
 
-  /*
-   * Faire disparaître le message.
-   */
-  setTimeout(() => {
-    if (toast.isConnected) {
-      toast.remove();
-    }
-  }, 4500);
+async function showChallengeMotivation(points, won = true, unlocked = null, streak = 0, newFirst = false) {
+  cancelChallengeResultPresentation();
+  const token = challengeResultToken;
+  const motivation = won ? getChallengeVictoryMotivation(points) : null;
+  const ad = window.__gomokuInterstitialPromise;
+  if (ad && typeof ad.then === "function") {
+    try { await ad; } catch (_) {}
+  }
+  if (token !== challengeResultToken || !isRankedChallengeActive()) return;
+  const toast = document.createElement("div");
+  toast.id = "challengeMotivationToast";
+  toast.setAttribute("role", "status");
+  toast.setAttribute("aria-live", "polite");
+  const accent = won ? "#facc15" : "#fdba74";
+  Object.assign(toast.style, {
+    position: "fixed", left: "50%", top: "80px",
+    transform: "translateX(-50%)", zIndex: "99999",
+    width: "max-content", maxWidth: "90vw", boxSizing: "border-box",
+    padding: "14px 20px", borderRadius: "14px",
+    background: "rgba(17,24,39,0.97)", color: "#fff",
+    textAlign: "center", pointerEvents: "none",
+    border: `1px solid ${accent}`, boxShadow: "0 8px 30px rgba(0,0,0,.25)"
+  });
+  const title = document.createElement("div");
+  title.textContent = won ? "🏆 VICTORY!" : "💪 NEVER GIVE UP!";
+  Object.assign(title.style, {color: accent, fontSize: "22px", fontWeight: "800"});
+  const delta = document.createElement("div");
+  delta.textContent = `${points > 0 ? (won ? "+" : "−") : ""}${points} POINTS`;
+  Object.assign(delta.style, {color: won ? "#4ade80" : "#fca5a5", fontSize: "19px", fontWeight: "700", marginTop: "5px"});
+  const message = document.createElement("div");
+  const encouragements = ["Every defeat is a chance to learn.", "Keep practicing. Your next victory awaits!", "Stay focused. A new game is a fresh start."];
+  message.textContent = won ? `${motivation.emoji} ${motivation.message}` : encouragements[Math.floor(Math.random() * encouragements.length)];
+  Object.assign(message.style, {fontSize: "14px", marginTop: "7px", overflowWrap: "anywhere"});
+  toast.append(title, delta, message);
+  if (unlocked) {
+    const level = document.createElement("div");
+    level.textContent = `🚀 Level ${unlocked} Unlocked!`;
+    Object.assign(level.style, {color: "#93c5fd", fontWeight: "700", marginTop: "7px"});
+    toast.appendChild(level);
+  }
+  document.body.appendChild(toast);
+  if (!window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches && toast.animate) {
+    toast.animate([{opacity: .3, transform: "translate(-50%, -8px)"}, {opacity: 1, transform: "translate(-50%, 0)"}], {duration: 350, fill: "both"});
+    title.animate([{textShadow: `0 0 2px ${accent}`}, {textShadow: `0 0 16px ${accent}`}, {textShadow: `0 0 2px ${accent}`}], {duration: 2000, iterations: 5});
+  }
+  const cue = !won ? "defeat" : unlocked ? "level-up" : newFirst ? "champion" : [3, 5, 10].includes(streak) ? "winning-streak" : "victory";
+  if (won && !unlocked && (newFirst || [3, 5, 10].includes(streak))) {
+    const achievement = document.createElement("div");
+    achievement.textContent = newFirst ? "👑 #1 in the current leaderboard!" : `🔥 ${streak} wins in a row!`;
+    Object.assign(achievement.style, { color: accent, fontWeight: "700", marginTop: "7px" });
+    toast.appendChild(achievement);
+  }
+  playChallengeResultSound(won, cue, token);
+  challengeResultTimer = setTimeout(() => {
+    if (token !== challengeResultToken || !isRankedChallengeActive()) return;
+    toast.remove();
+    openLeaderboardTemporarily(token);
+  }, 10000);
 }
 
 /* =========================
@@ -2739,153 +2803,9 @@ function registerChallengeSocketListeners() {
 ========================= */
 
 function applyLastChallengeResult() {
-  const raw =
-    localStorage.getItem(
-      "challengeResult"
-    );
-
-  if (!raw) {
-    return;
-  }
-
-  /*
-   * IMPORTANT :
-   * retirer le résultat immédiatement.
-   *
-   * Ainsi un Restart, refresh ou second appel
-   * ne peut pas recompter la même partie.
-   */
-  localStorage.removeItem(
-    "challengeResult"
-  );
-
-  try {
-    const result = JSON.parse(raw);
-
-    const mode = String(
-      result.mode || ""
-    ).trim();
-
-    /*
-     * Compatibilité ancienne seulement :
-     * un résultat doit être explicitement Ranked.
-     *
-     * Un résultat Play vs AI ne doit JAMAIS
-     * modifier les statistiques Challenge.
-     */
-    if (
-      !isRankedChallengeActive() ||
-      mode !== "challenge"
-    ) {
-      return;
-    }
-
-    const resultLevel =
-      normalizeLevel(
-        result.aiLevel ||
-          getStoredChallengeAiLevel()
-      );
-
-    const stats =
-      getStatsForLevel(
-        resultLevel
-      );
-
-    let gain = 20;
-
-    if (result.aiStarted) {
-      gain += 10;
-    }
-
-    gain +=
-      getAiBonus(resultLevel);
-
-    const winnerName = String(
-      result.winnerName || ""
-    ).trim();
-
-    const humanName = String(
-      challengeData.playerName ||
-        getStoredChallengePlayerName() ||
-        "Player"
-    ).trim();
-
-    const aiWon =
-      winnerName === "AI" ||
-      winnerName === "White";
-
-    const humanWon =
-      winnerName &&
-      (
-        winnerName === humanName ||
-        (
-          winnerName !== "AI" &&
-          winnerName !== "White"
-        )
-      );
-
-    if (!winnerName || humanWon) {
-      stats.points += gain;
-      stats.wins += 1;
-      stats.streak += 1;
-
-      if (
-        stats.streak >
-        stats.bestStreak
-      ) {
-        stats.bestStreak =
-          stats.streak;
-      }
-
-      addHistory(
-        "🔥 Real Challenge Victory",
-        `+${gain} pts • Level ${resultLevel}${result.aiStarted ? " • AI started first" : ""}`,
-        resultLevel
-      );
-    } else if (
-      aiWon &&
-      winnerName !== humanName
-    ) {
-      let loss = 10;
-
-      if (
-        Number(resultLevel) >= 5
-      ) {
-        loss = 15;
-      }
-
-      stats.points =
-        Math.max(
-          0,
-          stats.points - loss
-        );
-
-      stats.losses += 1;
-      stats.streak = 0;
-
-      addHistory(
-        "❌ Real Challenge Defeat",
-        `-${loss} pts • Level ${resultLevel}`,
-        resultLevel
-      );
-    }
-
-    updateCurrentPlayerInLocalLeaderboard(
-      resultLevel
-    );
-
-    saveChallengeData();
-    renderAll();
-
-    saveGuestChallengeStats(
-      resultLevel
-    );
-  } catch (error) {
-    console.error(
-      "Error reading challengeResult:",
-      error
-    );
-  }
+  // Les anciens résultats ne contiennent pas une couleur fiable.
+  // Seul script.js transmet maintenant le résultat de la manche.
+  localStorage.removeItem("challengeResult");
 }
 
 /* =========================
@@ -2916,6 +2836,9 @@ function handleWin({
   const stats =
     getStatsForLevel(level);
 
+  const rankingBeforeWin = getGlobalChallengeRanking();
+  const rankPlayerId = getChallengeServerPlayerId();
+  const wasFirst = rankingBeforeWin[0]?.playerId === rankPlayerId;
   let gain = 20;
 
   if (aiStarted) {
@@ -2964,7 +2887,9 @@ function handleWin({
   saveChallengeData();
   renderAll();
 
-  showChallengeMotivation(gain);
+  const rankingAfterWin = getGlobalChallengeRanking();
+  const newFirst = !wasFirst && rankingBeforeWin.length > 0 && rankingAfterWin.length > 1 && rankingAfterWin[0]?.playerId === rankPlayerId;
+  showChallengeMotivation(gain, true, levelProgress.leveledUp ? levelProgress.level : null, stats.streak, newFirst);
 
   /*
    * Sauvegarder le niveau sur lequel
@@ -3024,9 +2949,7 @@ function handleWin({
       );
     }
 
-    showChallengeLevelUpNotice(
-      nextLevel
-    );
+    // Level-up notice is included in the animated result message.
 
     return;
   }
@@ -3070,12 +2993,15 @@ function handleLoss({
     loss = 15;
   }
 
+  const pointsBeforeLoss = stats.points;
   stats.points =
     Math.max(
       0,
       stats.points - loss
     );
 
+  // Une défaite retire une victoire de progression, sans changer de niveau.
+  stats.wins = Math.max(0, Number(stats.wins || 0) - 1);
   stats.losses += 1;
   stats.streak = 0;
 
@@ -3091,6 +3017,8 @@ function handleLoss({
 
   saveChallengeData();
   renderAll();
+
+  showChallengeMotivation(pointsBeforeLoss - stats.points, false);
 
   saveGuestChallengeStats(level);
 
@@ -3279,6 +3207,7 @@ function updateRankedChallengeRestartVisibility() {
 ========================= */
 
 function resetRoundSyncFlag() {
+  cancelChallengeResultPresentation();
   /*
    * false = aucun résultat n'a encore été
    * enregistré pour cette nouvelle partie.
@@ -3368,10 +3297,8 @@ function startChallenge() {
       false;
   }
 
-  const firstPlayer =
-    pageFirstPlayerSelect
-      ? pageFirstPlayerSelect.value
-      : getStoredChallengeFirstPlayer();
+  const firstPlayer = getStoredChallengeFirstPlayer();
+  if (pageFirstPlayerSelect) pageFirstPlayerSelect.value = firstPlayer;
 
   localStorage.setItem(
     "challengeFirstPlayer",
@@ -3497,423 +3424,13 @@ setTimeout(() => {
 ========================= */
 
 function patchChallengeGameSync() {
-  if (
-    typeof window.showWinner !==
-    "function"
-  ) {
-    return;
-  }
-
-  /*
- * Vérifier la vraie fonction actuellement
- * installée, pas seulement l'ancien flag.
- */
-if (
-  window.showWinner.__challengeRankedPatched ===
-  true
-) {
-  window.__challengeShowWinnerPatched =
-    true;
-
-  return;
-}
-
-const originalShowWinner =
-  window.showWinner;
-
-  window.showWinner =
-    function patchedShowWinner(
-      winnerName
-    ) {
-      const rankedChallenge =
-        isRankedChallengeActive();
-
-      const alreadyApplied =
-        hasChallengeRoundBeenApplied();
-
-      if (
-        rankedChallenge &&
-        !alreadyApplied
-      ) {
-        const currentAiLevel =
-          normalizeLevel(
-            pageAiLevelSelect
-              ? pageAiLevelSelect.value
-              : getStoredChallengeAiLevel()
-          );
-
-        const firstPlayer =
-          pageFirstPlayerSelect
-            ? pageFirstPlayerSelect.value
-            : getStoredChallengeFirstPlayer();
-
-        const aiStarted =
-          firstPlayer === "ai";
-
-        const humanIsBlack =
-          firstPlayer !== "ai";
-
-        const humanName = String(
-          pagePlayerNameInput?.value
-            ?.trim() ||
-            getStoredChallengePlayerName()
-        ).trim();
-
-        const currentBlackName =
-          typeof window.currentBlackName ===
-            "string"
-            ? window.currentBlackName.trim()
-            : "";
-
-        const currentWhiteName =
-          typeof window.currentWhiteName ===
-            "string"
-            ? window.currentWhiteName.trim()
-            : "";
-
-        const normalizeWinnerName =
-          (value) =>
-            String(value || "")
-              .trim()
-              .toLowerCase();
-
-        const cleanWinnerName =
-          normalizeWinnerName(
-            winnerName
-          );
-
-        const cleanHumanName =
-          normalizeWinnerName(
-            humanName
-          );
-
-        const cleanBlackName =
-          normalizeWinnerName(
-            currentBlackName
-          );
-
-        const cleanWhiteName =
-          normalizeWinnerName(
-            currentWhiteName
-          );
-
-        /*
-         * Certains chemins de script.js
-         * peuvent envoyer le nom réel,
-         * "Black", "White" ou "AI".
-         *
-         * On accepte donc toutes les formes,
-         * en utilisant First pour savoir
-         * quelle couleur appartient à l'humain.
-         */
-        const humanAliases =
-          new Set(
-            [
-              cleanHumanName,
-              humanIsBlack
-                ? "black"
-                : "white",
-              humanIsBlack
-                ? cleanBlackName
-                : cleanWhiteName
-            ].filter(Boolean)
-          );
-
-        const aiAliases =
-          new Set(
-            [
-              "ai",
-              humanIsBlack
-                ? "white"
-                : "black",
-              humanIsBlack
-                ? cleanWhiteName
-                : cleanBlackName
-            ].filter(Boolean)
-          );
-
-        /*
-         * Ne jamais considérer le nom humain
-         * comme un alias de l'IA.
-         */
-        if (cleanHumanName) {
-          aiAliases.delete(
-            cleanHumanName
-          );
-        }
-
-        const humanWon =
-          humanAliases.has(
-            cleanWinnerName
-          );
-
-        const aiWon =
-          !humanWon &&
-          aiAliases.has(
-            cleanWinnerName
-          );
-
-        if (
-          humanWon ||
-          aiWon
-        ) {
-          markChallengeRoundApplied();
-
-          window.__rankedChallengeRoundFinished =
-            true;
-        }
-
-        if (humanWon) {
-          console.log(
-            "🏆 Ranked Challenge victory",
-            {
-              winnerName:
-                winnerName,
-              level:
-                currentAiLevel
-            }
-          );
-
-          handleWin({
-            aiStarted,
-            onlineGame: false,
-            fastWin: false,
-            aiLevel:
-              currentAiLevel
-          });
-        } else if (aiWon) {
-          console.log(
-            "❌ Ranked Challenge defeat",
-            {
-              winnerName:
-                winnerName,
-              level:
-                currentAiLevel
-            }
-          );
-
-          handleLoss({
-            onlineGame: false,
-            aiLevel:
-              currentAiLevel
-          });
-        } else {
-          console.warn(
-            "⚠️ Ranked winner could not be identified:",
-            {
-              winnerName,
-              humanName,
-              firstPlayer,
-              currentBlackName,
-              currentWhiteName
-            }
-          );
-        }
-      }
-
-      const originalResult =
-        originalShowWinner.apply(
-          this,
-          arguments
-        );
-
-      /*
-       * showWinner() normal peut modifier
-       * Restart / Play Again.
-       *
-       * Challenge n'intervient qu'en Ranked.
-       */
-      if (rankedChallenge) {
-        window.__rankedChallengeRoundFinished =
-          true;
-
-        updateRankedChallengeRestartVisibility();
-
-        setTimeout(() => {
-          updateRankedChallengeRestartVisibility();
-        }, 0);
-
-        setTimeout(() => {
-          updateRankedChallengeRestartVisibility();
-        }, 300);
-      }
-
-      return originalResult;
-    };
-
-  window.showWinner.__challengeRankedPatched =
-    true;
-
-  window.__challengeShowWinnerPatched =
-    true;
+  // script.js applique lui-même le résultat à partir de winnerColor.
+  // Ne pas intercepter showWinner() : cela évite toute double attribution.
 }
 
 function bindRankedResultFallback() {
-  if (window.__rankedResultFallbackBound) {
-    return;
-  }
-
-  const statusEl =
-    document.getElementById("status");
-
-  if (!statusEl) {
-    return;
-  }
-
-  window.__rankedResultFallbackBound =
-    true;
-
-  const processRankedResultFromStatus =
-    () => {
-      if (
-        !isRankedChallengeActive() ||
-        hasChallengeRoundBeenApplied()
-      ) {
-        return;
-      }
-
-      const statusText =
-        String(
-          statusEl.textContent || ""
-        ).trim();
-
-      const match =
-        statusText.match(
-          /(?:🎉\s*)?(.+?)\s+wins the game!/i
-        );
-
-      if (!match) {
-        return;
-      }
-
-      const winnerName =
-        String(
-          match[1] || ""
-        ).trim();
-
-      const humanName =
-        String(
-          pagePlayerNameInput?.value?.trim() ||
-          getStoredChallengePlayerName()
-        ).trim();
-
-      const firstPlayer =
-        pageFirstPlayerSelect
-          ? pageFirstPlayerSelect.value
-          : getStoredChallengeFirstPlayer();
-
-      const aiStarted =
-        firstPlayer === "ai";
-
-      const level =
-        normalizeLevel(
-          pageAiLevelSelect
-            ? pageAiLevelSelect.value
-            : getStoredChallengeAiLevel()
-        );
-
-      const winner =
-        winnerName.toLowerCase();
-
-      const human =
-        humanName.toLowerCase();
-
-      const humanWon =
-        winner === human ||
-        (
-          !aiStarted &&
-          winner === "black"
-        ) ||
-        (
-          aiStarted &&
-          winner === "white"
-        );
-
-      const aiWon =
-        winner === "ai" ||
-        (
-          !aiStarted &&
-          winner === "white"
-        ) ||
-        (
-          aiStarted &&
-          winner === "black"
-        );
-
-      if (
-        !humanWon &&
-        !aiWon
-      ) {
-        console.warn(
-          "⚠️ Ranked result fallback could not identify winner:",
-          {
-            winnerName,
-            humanName,
-            firstPlayer
-          }
-        );
-
-        return;
-      }
-
-      /*
-       * Une seule fois par partie.
-       */
-      markChallengeRoundApplied();
-
-      window.__rankedChallengeRoundFinished =
-        true;
-
-      if (humanWon) {
-        console.log(
-          "🏆 Ranked victory detected from status"
-        );
-
-        handleWin({
-          aiStarted,
-          onlineGame: false,
-          fastWin: false,
-          aiLevel: level
-        });
-      } else {
-        console.log(
-          "❌ Ranked defeat detected from status"
-        );
-
-        handleLoss({
-          onlineGame: false,
-          aiLevel: level
-        });
-      }
-
-      /*
-       * Après une partie Ranked :
-       * Play Again doit être disponible,
-       * mais jamais Restart pendant la partie.
-       */
-      if (pageResetButton) {
-        pageResetButton.textContent =
-          "Play Again";
-      }
-
-      updateRankedChallengeRestartVisibility();
-    };
-
-  const observer =
-    new MutationObserver(
-      processRankedResultFromStatus
-    );
-
-  observer.observe(
-    statusEl,
-    {
-      childList: true,
-      characterData: true,
-      subtree: true
-    }
-  );
-
-  processRankedResultFromStatus();
+  // Le texte affiché n'est jamais une source fiable de résultat.
+  // Le MutationObserver du bouton Restart reste actif séparément.
 }
 
 /* =========================
@@ -4324,10 +3841,9 @@ function bindChallengePageControls() {
           return;
         }
 
-        localStorage.setItem(
-          "challengeFirstPlayer",
-          pageFirstPlayerSelect.value
-        );
+        const first = pageFirstPlayerSelect.value === "human" ? "human" : "ai";
+        localStorage.setItem("challengeFirstPlayerExplicit", first);
+        localStorage.setItem("challengeFirstPlayer", first);
 
         prepareNextChallengeRound();
       }
@@ -5043,10 +4559,8 @@ if (
   pageFirstPlayerSelect.value =
     urlParams.first;
 
-  localStorage.setItem(
-    "challengeFirstPlayer",
-    urlParams.first
-  );
+  localStorage.setItem("challengeFirstPlayerExplicit", urlParams.first);
+  localStorage.setItem("challengeFirstPlayer", urlParams.first);
 }
 
 if (
@@ -5216,7 +4730,7 @@ document.addEventListener(
      * 4. L'ancien système challengeResult
      * n'est plus utilisé pour compter les points.
      *
-     * Le patch showWinner() est maintenant
+     * La couleur gagnante transmise par script.js est maintenant
      * l'unique source des résultats Ranked.
      * Cela évite les doubles comptes et tout
      * mélange avec Play vs AI.

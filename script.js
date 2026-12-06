@@ -80,6 +80,12 @@ if (playerNameInput) {
     }
 
     renderMatchScore();
+
+    // Ranked AI First : commencer dès qu'un nom est renseigné.
+    if (isChallengeModeActive() && typedName && !gameOver &&
+        currentPlayer === AI_PLAYER && grid.every(value => value === null)) {
+      maybePlayAI();
+    }
   });
 }
 
@@ -210,7 +216,14 @@ const closeTournamentBtn =
 
 const isChallengeMode = localStorage.getItem("challengeMode");
 const challengeLevel = localStorage.getItem("challengeLevel");
-const challengeFirstPlayer = localStorage.getItem("challengeFirstPlayer");
+// Préférence explicite du mode Challenge, indépendante du mode AI normal.
+let lastResetMode = null;
+let firstPlayerBeforeChallenge = null;
+
+function getExplicitChallengeFirstPlayer() {
+  return localStorage.getItem("challengeFirstPlayerExplicit") === "human"
+    ? "human" : "ai";
+}
 
 let challengeSessionActive = false;
 window.isChallengeSessionActive = () => challengeSessionActive;
@@ -292,7 +305,7 @@ function launchChallengeMode() {
 
   modeSelect.value = "challenge";
   aiSelect.value = challengeLevel || "1";
-  firstPlayerSelect.value = challengeFirstPlayer || "human";
+  // resetGame() applique le choix Challenge lors de l’entrée dans ce mode.
 
   if (playerNameInput) {
     playerNameInput.value = "";
@@ -307,7 +320,7 @@ function launchChallengeMode() {
   status.textContent = "🔥 Challenge Mode - Enter your name";
 
   localStorage.removeItem("challengeMode");
-  localStorage.removeItem("challengeFirstPlayer");
+  // Conserver le choix explicite du joueur pour les parties suivantes.
 }
 
 if (chatBox) {
@@ -879,7 +892,7 @@ function highlightWinningLineFromBoard() {
   return false;
 }
 
-function showWinner(winnerName) {
+function showWinner(winnerName, winnerColor = null) {
   gameOver = true;
   lockBoard();
 
@@ -888,12 +901,11 @@ function showWinner(winnerName) {
   const isOnlineOrWatching = modeSelect.value === "online" || isWatching;
 
   if (!winnerAlreadyCounted && !isOnlineOrWatching) {
-    if (winnerName === currentBlackName) {
-      matchScore.black++;
-    }
-
-    if (winnerName === currentWhiteName) {
-      matchScore.white++;
+    if (winnerColor === "black" || winnerColor === "white") {
+      matchScore[winnerColor]++;
+    } else {
+      if (winnerName === currentBlackName) matchScore.black++;
+      if (winnerName === currentWhiteName) matchScore.white++;
     }
   }
 
@@ -992,68 +1004,36 @@ if (total % 3 === 0) {
   status.textContent =
     `🎉 ${winnerName} wins the game! Score: ${currentBlackName} ${matchScore.black} - ${matchScore.white} ${currentWhiteName}`;
 
-    /*
- * Secours direct pour Ranked Challenge.
- *
- * Même si le patch de challenge.js
- * n'intercepte pas showWinner(),
- * script.js transmet directement
- * la victoire ou la défaite.
- */
-const rankedChallengeResult =
-  modeSelect.value === "challenge" &&
-  document.getElementById(
-    "challengeType"
-  )?.value === "ranked";
-
-if (
-  rankedChallengeResult &&
-  window.__challengeRoundApplied !== true
-) {
-  window.__rankedChallengeActive =
-    true;
-
-  window.__challengeRoundApplied =
-    true;
-
-  window.__rankedChallengeRoundFinished =
-    true;
-
+  // Ranked : la couleur du dernier coup gagnant est la source de vérité.
+  // First Player change uniquement l'ordre de jeu, jamais les couleurs.
   if (
-    winnerName === currentBlackName &&
-    typeof window.handleWin ===
-      "function"
+    modeSelect.value === "challenge" &&
+    document.getElementById("challengeType")?.value === "ranked"
   ) {
-    console.log(
-      "🏆 Ranked Challenge victory DIRECT"
-    );
+    window.__rankedChallengeActive = true;
+    window.__rankedChallengeRoundFinished = true;
 
-    window.handleWin({
-      aiStarted:
-        firstPlayerSelect.value ===
-        "ai",
+    if (window.__challengeRoundApplied !== true) {
+      const humanWon = winnerColor === HUMAN_PLAYER;
+      const aiWon = winnerColor === AI_PLAYER;
+      const applyResult = humanWon ? window.handleWin :
+        aiWon ? window.handleLoss : null;
 
-      onlineGame: false,
-      fastWin: false,
-      aiLevel:
-        aiSelect.value
-    });
-  } else if (
-    winnerName === currentWhiteName &&
-    typeof window.handleLoss ===
-      "function"
-  ) {
-    console.log(
-      "❌ Ranked Challenge defeat DIRECT"
-    );
-
-    window.handleLoss({
-      onlineGame: false,
-      aiLevel:
-        aiSelect.value
-    });
+      if (typeof applyResult === "function") {
+        window.__challengeRoundApplied = true;
+        const result = {
+          aiStarted: firstPlayerSelect.value === "ai",
+          onlineGame: false,
+          fastWin: false,
+          aiLevel: aiSelect.value
+        };
+        console.log("[Ranked] Result:", humanWon ? "WIN" : "LOSS", winnerColor, result.aiLevel);
+        applyResult(result);
+      } else {
+        console.warn("[Ranked] Result not applied: invalid color or missing handler", winnerColor);
+      }
+    }
   }
-}
 
   resetButton.textContent = "Play Again";
 resetButton.classList.add("play-again");
@@ -1110,6 +1090,7 @@ function updateTurnStatus() {
 // ----------------- WORKER -----------------
 let worker = null;
 let jobId = 0;
+let aiOpeningRequested = false;
 
 function initWorker() {
   try {
@@ -1848,7 +1829,7 @@ if (
     if (modeSelect.value === "online" && socket) {
   socket.emit("onlineGameWon", { winnerColor: currentPlayer });
 } else {
-  showWinner(getPlayerDisplayName(currentPlayer));
+  showWinner(getPlayerDisplayName(currentPlayer), currentPlayer);
 }
 
     return;
@@ -1888,7 +1869,7 @@ function handleAIMove(i) {
 
     lockBoard();
     line.forEach((idx) => cells[idx].classList.add("winner"));
-    showWinner(getPlayerDisplayName(currentPlayer));
+    showWinner(getPlayerDisplayName(currentPlayer), currentPlayer);
     return;
   }
 
@@ -1917,6 +1898,10 @@ function maybePlayAI() {
   modeSelect.value !== "challenge"
 ) return;
   if (currentPlayer !== AI_PLAYER) return;
+
+  const opening = grid.every(value => value === null);
+  if (opening && aiOpeningRequested) return;
+  if (opening) aiOpeningRequested = true;
 
   jobId++;
   const level = Number(aiSelect.value || 3);
@@ -3429,6 +3414,22 @@ function undoLastLocalMove(numberOfMoves = 1) {
 // ----------------- RESET -----------------
 function resetGame() {
 
+  const nextMode = modeSelect.value;
+  if (nextMode === "challenge" && lastResetMode !== "challenge") {
+    firstPlayerBeforeChallenge = firstPlayerSelect.value;
+    firstPlayerSelect.value = getExplicitChallengeFirstPlayer();
+  } else if (lastResetMode === "challenge" && nextMode !== "challenge") {
+    if (firstPlayerBeforeChallenge !== null) {
+      firstPlayerSelect.value = firstPlayerBeforeChallenge;
+    }
+    firstPlayerBeforeChallenge = null;
+  }
+  lastResetMode = nextMode;
+
+  // Invalider une réponse du Worker issue de la manche précédente.
+  jobId++;
+  aiOpeningRequested = false;
+
   restorePlayAgainButtons();
 
   /*
@@ -3744,7 +3745,14 @@ challengeRankedBtn?.addEventListener("click", () => {
   selectChallengeType("ranked");
 });
 
-firstPlayerSelect.addEventListener("change", resetGame);
+firstPlayerSelect.addEventListener("change", () => {
+  if (modeSelect.value === "challenge") {
+    const first = firstPlayerSelect.value === "human" ? "human" : "ai";
+    localStorage.setItem("challengeFirstPlayerExplicit", first);
+    localStorage.setItem("challengeFirstPlayer", first);
+  }
+  resetGame();
+});
 
 if (leaveMatchButton) {
   leaveMatchButton.addEventListener("click", () => {

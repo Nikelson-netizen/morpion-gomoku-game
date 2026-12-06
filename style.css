@@ -2334,3 +2334,74 @@ body.mode-challenge:has(#challengeType option[value="free"]:checked)
 #challengeType {
   display: none !important;
 }
+
+/* =========================================
+   RANKED CHALLENGE — GLOBAL LEADERBOARD TOP 3
+========================================= */
+#leaderboardList .leaderboard-item.lb-podium-1,
+#leaderboardList .leaderboard-item.lb-podium-2,
+#leaderboardList .leaderboard-item.lb-podium-3 {
+  border: 1px solid var(--podium-border);
+  background: var(--podium-bg);
+  box-shadow: inset 3px 0 0 var(--podium-border), 0 3px 10px rgba(0,0,0,.07);
+}
+#leaderboardList .lb-podium-1 {
+  --podium-bg: linear-gradient(110deg,#fff1bd,#fffaf0);
+  --podium-border: #d5a42e;
+  --podium-ink: #805400;
+}
+#leaderboardList .lb-podium-2 {
+  --podium-bg: linear-gradient(110deg,#e2e8f0,#f8fafc);
+  --podium-border: #94a3b8;
+  --podium-ink: #334155;
+}
+#leaderboardList .lb-podium-3 {
+  --podium-bg: linear-gradient(110deg,#f4ddcc,#fff6ef);
+  --podium-border: #bd8056;
+  --podium-ink: #79431f;
+}
+#leaderboardList :is(.lb-podium-1,.lb-podium-2,.lb-podium-3) .rank-badge {
+  position: relative;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  background: rgba(255,255,255,.8);
+  border: 1px solid var(--podium-border);
+  color: var(--podium-ink);
+  overflow: visible;
+}
+#leaderboardList .lb-podium-icon { font-size: 22px; line-height: 1; }
+#leaderboardList .lb-podium-number {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  background: var(--podium-ink);
+  color: white;
+  border-radius: 50%;
+  width: 15px;
+  height: 15px;
+  font-size: 10px;
+  line-height: 15px;
+  text-align: center;
+}
+#leaderboardList :is(.lb-podium-1,.lb-podium-2,.lb-podium-3) .lb-left { min-width: 0; }
+#leaderboardList :is(.lb-podium-1,.lb-podium-2,.lb-podium-3) .lb-name {
+  font-size: 15px;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+  color: #1f2937;
+}
+#leaderboardList :is(.lb-podium-1,.lb-podium-2,.lb-podium-3) .lb-points {
+  font-weight: 800;
+  color: var(--podium-ink);
+}
+#leaderboardList .lb-podium-1 .lb-podium-icon {
+  animation: gomokuPodiumCrown 2s ease-in-out 3;
+}
+@keyframes gomokuPodiumCrown {
+  0%,100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-3px) scale(1.08); filter: drop-shadow(0 0 4px #eab308); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #leaderboardList .lb-podium-1 .lb-podium-icon { animation: none; }
+}
