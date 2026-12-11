@@ -2466,7 +2466,7 @@ function playChallengeFallbackSound(won) {
   } catch (_) { /* Audio must never block the game. */ }
 }
 
-async function showChallengeMotivation(points, won = true, unlocked = null, streak = 0, newFirst = false) {
+async function showChallengeMotivation(points, won = true, unlocked = null, streak = 0, newFirst = false, progress = null) {
   cancelChallengeResultPresentation();
   const token = challengeResultToken;
   const motivation = won ? getChallengeVictoryMotivation(points) : null;
@@ -2499,7 +2499,33 @@ async function showChallengeMotivation(points, won = true, unlocked = null, stre
   const encouragements = ["Every defeat is a chance to learn.", "Keep practicing. Your next victory awaits!", "Stay focused. A new game is a fresh start."];
   message.textContent = won ? `${motivation.emoji} ${motivation.message}` : encouragements[Math.floor(Math.random() * encouragements.length)];
   Object.assign(message.style, {fontSize: "14px", marginTop: "7px", overflowWrap: "anywhere"});
-  toast.append(title, delta, message);
+  toast.append(title, delta);
+  if (progress) {
+    const { level, wins, required, winDelta } = progress;
+    const summary = document.createElement("div");
+    summary.textContent = `Level ${level} • ${winDelta > 0 ? "+1 victory" : winDelta < 0 ? "−1 victory" : "No victory removed"}`;
+    Object.assign(summary.style, {fontSize: "14px", fontWeight: "700", marginTop: "8px"});
+    toast.appendChild(summary);
+    const remaining = document.createElement("div");
+    Object.assign(remaining.style, {fontSize: "15px", fontWeight: "700", marginTop: "7px"});
+    if (required !== null) {
+      const left = Math.max(0, required - wins);
+      const count = document.createElement("div");
+      count.textContent = `${Math.min(wins, required)}/${required} victories`;
+      Object.assign(count.style, {fontSize: "13px", marginTop: "7px"});
+      const track = document.createElement("div");
+      Object.assign(track.style, {height: "8px", background: "#374151", borderRadius: "8px", overflow: "hidden", marginTop: "5px"});
+      const fill = document.createElement("div");
+      Object.assign(fill.style, {height: "100%", width: `${getChallengeUnlockProgress(level, wins)}%`, background: won ? "#4ade80" : "#fdba74"});
+      track.appendChild(fill);
+      toast.append(count, track);
+      remaining.textContent = left === 0 ? "Level completed!" : `${left} more ${left === 1 ? "victory" : "victories"} to unlock Level ${Number(level) + 1}!`;
+    } else {
+      remaining.textContent = `Maximum level reached • ${wins} progression ${wins === 1 ? "victory" : "victories"}`;
+    }
+    toast.appendChild(remaining);
+  }
+  toast.appendChild(message);
   if (unlocked) {
     const level = document.createElement("div");
     level.textContent = `🚀 Level ${unlocked} Unlocked!`;
@@ -2891,7 +2917,7 @@ function handleWin({
 
   const rankingAfterWin = getGlobalChallengeRanking();
   const newFirst = !wasFirst && rankingBeforeWin.length > 0 && rankingAfterWin.length > 1 && rankingAfterWin[0]?.playerId === rankPlayerId;
-  showChallengeMotivation(gain, true, levelProgress.leveledUp ? levelProgress.level : null, stats.streak, newFirst);
+  showChallengeMotivation(gain, true, levelProgress.leveledUp ? levelProgress.level : null, stats.streak, newFirst, { level, wins: stats.wins, required: getWinsNeededForNextLevel(level), winDelta: 1 });
 
   /*
    * Sauvegarder le niveau sur lequel
@@ -3003,7 +3029,8 @@ function handleLoss({
     );
 
   // Une défaite retire une victoire de progression, sans changer de niveau.
-  stats.wins = Math.max(0, Number(stats.wins || 0) - 1);
+  const winsBeforeLoss = Number(stats.wins || 0);
+  stats.wins = Math.max(0, winsBeforeLoss - 1);
   stats.losses += 1;
   stats.streak = 0;
 
@@ -3020,7 +3047,7 @@ function handleLoss({
   saveChallengeData();
   renderAll();
 
-  showChallengeMotivation(pointsBeforeLoss - stats.points, false);
+  showChallengeMotivation(pointsBeforeLoss - stats.points, false, null, 0, false, { level, wins: stats.wins, required: getWinsNeededForNextLevel(level), winDelta: stats.wins - winsBeforeLoss });
 
   saveGuestChallengeStats(level);
 
