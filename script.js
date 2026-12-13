@@ -4838,3 +4838,30 @@ tournamentMatchesHeader?.addEventListener("click", () => {
   tournamentMatchesToggle.textContent =
     isClosed ? "▼" : "▶️";
 });
+
+
+// ----------------- PUSH NOTIFICATION NAVIGATION -----------------
+window.openRankedChallengeFromNotification = function () {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => {
+      window.openRankedChallengeFromNotification();
+    }, { once: true });
+    return true;
+  }
+  if (!modeSelect || !challengeTypeSelect) return false;
+  // Ne pas réinitialiser une partie Ranked déjà ouverte.
+  if (!isRankedOpeningMode()) {
+    if (modeSelect.value !== "challenge") {
+      modeSelect.value = "challenge";
+      modeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    selectChallengeType("ranked");
+  } else {
+    challengeRankedBtn?.classList.add("active");
+    challengeFreeBtn?.classList.remove("active");
+  }
+  document.getElementById("boardWrapper")?.scrollIntoView({
+    behavior: "smooth", block: "start"
+  });
+  return true;
+};
