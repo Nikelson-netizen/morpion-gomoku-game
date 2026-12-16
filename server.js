@@ -818,10 +818,7 @@ function isChallengePlayerOnline(
       String(
         connectedSocket.challengePlayerId ||
         ""
-      ).trim() === cleanPlayerId &&
-      normalizeLevel(
-        connectedSocket.challengeLevel
-      ) === cleanLevel
+      ).trim() === cleanPlayerId && connectedSocket.connected
     ) {
       return true;
     }
@@ -5720,7 +5717,7 @@ socket.on("registerChallengePlayer", ({ playerId, name, level }) => {
     }
   );
 
-  broadcastChallengeLeaderboard(cleanLevel);
+  for (const level of VALID_LEVELS) broadcastChallengeLeaderboard(level);
 
   console.log(
     `🏆 Challenge player registered: ${cleanName} • Level ${cleanLevel}`
@@ -5773,9 +5770,8 @@ socket.on(
       socket.challengePlayerId
     );
 
-    broadcastChallengeLeaderboard(
-      socket.challengeLevel
-    );
+    socket.challengePlayerId = null;
+    for (const level of VALID_LEVELS) broadcastChallengeLeaderboard(level);
   }
 
   /*
