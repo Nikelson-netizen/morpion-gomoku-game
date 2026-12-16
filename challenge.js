@@ -102,6 +102,16 @@ function getChallengeSocket() {
   return typeof socket !== "undefined" ? socket : null;
 }
 
+async function registerRankedPresence(challengeSocket, payload) {
+  if (!window.gomokuGuestId && window.gomokuGuestSessionReady) {
+    await window.gomokuGuestSessionReady;
+  }
+  if (!challengeSocket || !window.gomokuGuestId || !isRankedChallengeActive()) return;
+  challengeSocket.emit("registerChallengePlayer", {
+    ...payload, playerId: String(window.gomokuGuestId)
+  });
+}
+
 /* =========================
    DEFAULT DATA
 ========================= */
@@ -1518,11 +1528,9 @@ function updateLocalLeaderboardName(
     challengeData.leaderboards[level] =
       board.map((player) => {
         if (
-          oldClean &&
+          window.gomokuGuestId &&
           player &&
-          player.name &&
-          player.name.toLowerCase() ===
-            oldClean.toLowerCase()
+          String(player.playerId || "") === String(window.gomokuGuestId)
         ) {
           return {
             ...player,
@@ -1559,18 +1567,9 @@ function updateCurrentPlayerInLocalLeaderboard(
   const playerId =
     getChallengeServerPlayerId();
 
+  if (!window.gomokuGuestId) return;
   const existingIndex = board.findIndex(
-    (player) =>
-      player &&
-      (
-        (player.playerId &&
-          String(player.playerId) ===
-            playerId) ||
-        String(player.name || "")
-          .trim()
-          .toLowerCase() ===
-          name.toLowerCase()
-      )
+    player => player && String(player.playerId || "") === playerId
   );
 
   const playerData = {
@@ -2056,42 +2055,18 @@ function getGlobalChallengeRanking() {
 function getChallengeVictoryMotivation(
   pointsWon
 ) {
-  const ranking =
-    getGlobalChallengeRanking();
+  const ranking = getGlobalChallengeRanking();
+  const ownId = String(window.gomokuGuestId || "");
+  const own = ranking.find(player => player.playerId === ownId);
+  if (own) {
+    own.points = VALID_LEVELS.reduce((sum, level) => sum + (Number(getStatsForLevel(level).points) || 0), 0);
+    ranking.sort((a, b) => b.points - a.points || Number(b.level) - Number(a.level));
+  }
 
-  const currentName =
-    String(
-      challengeData.playerName || ""
-    )
-      .trim()
-      .toLowerCase();
-
-  const serverPlayerId =
-    typeof getChallengeServerPlayerId ===
-      "function"
-      ? getChallengeServerPlayerId()
-      : "";
-
-  /*
-   * Chercher le joueur actuel.
-   *
-   * ID serveur en priorité,
-   * nom en sécurité supplémentaire.
-   */
-  const currentIndex =
-    ranking.findIndex(
-      (player) =>
-        (
-          serverPlayerId &&
-          String(
-            player.playerId || ""
-          ) === serverPlayerId
-        ) ||
-        String(player.name || "")
-          .trim()
-          .toLowerCase() ===
-          currentName
-    );
+  const serverPlayerId = String(window.gomokuGuestId || "").trim();
+  const currentIndex = serverPlayerId ? ranking.findIndex(
+    player => String(player.playerId || "") === serverPlayerId
+  ) : -1;
 
   /*
    * Le classement n'est peut-être
@@ -2713,10 +2688,7 @@ async function syncCurrentPlayerToServer() {
       getChallengeSocket();
 
     if (challengeSocket) {
-      challengeSocket.emit(
-        "registerChallengePlayer",
-        {
-          playerId: getChallengeServerPlayerId(),
+      registerRankedPresence(challengeSocket, {
           name:
             playerName,
           level
@@ -2840,10 +2812,7 @@ function registerChallengeSocketListeners() {
         name &&
         name !== "Player"
       ) {
-        challengeSocket.emit(
-          "registerChallengePlayer",
-          {
-            playerId: getChallengeServerPlayerId(),
+        registerRankedPresence(challengeSocket, {
             name,
             level:
               getCurrentChallengeLevel()
@@ -2991,11 +2960,7 @@ function handleWin({
       name &&
       name !== "Player"
     ) {
-      challengeSocket.emit(
-        "registerChallengePlayer",
-        {
-          playerId:
-            getChallengeServerPlayerId(),
+      registerRankedPresence(challengeSocket, {
 
           name,
 
@@ -3402,11 +3367,7 @@ function startChallenge() {
     getChallengeSocket();
 
   if (challengeSocket) {
-    challengeSocket.emit(
-      "registerChallengePlayer",
-      {
-        playerId:
-          getChallengeServerPlayerId(),
+    registerRankedPresence(challengeSocket, {
 
         name:
           typedName,
@@ -3727,11 +3688,7 @@ function bindChallengePageControls() {
       name &&
       name !== "Player"
     ) {
-      challengeSocket.emit(
-        "registerChallengePlayer",
-        {
-          playerId:
-            getChallengeServerPlayerId(),
+      registerRankedPresence(challengeSocket, {
 
           name,
 
@@ -3862,11 +3819,7 @@ function bindChallengePageControls() {
           name &&
           name !== "Player"
         ) {
-          challengeSocket.emit(
-            "registerChallengePlayer",
-            {
-              playerId:
-                getChallengeServerPlayerId(),
+          registerRankedPresence(challengeSocket, {
 
               name,
 
@@ -4834,11 +4787,7 @@ document.addEventListener(
       challengeData.online =
         true;
 
-      challengeSocket.emit(
-        "registerChallengePlayer",
-        {
-          playerId:
-            getChallengeServerPlayerId(),
+      registerRankedPresence(challengeSocket, {
 
           name:
             playerName,
