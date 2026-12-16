@@ -215,7 +215,6 @@ const closeTournamentBtn =
   );
 
 const isChallengeMode = localStorage.getItem("challengeMode");
-const challengeLevel = localStorage.getItem("challengeLevel");
 // Préférence explicite du mode Challenge, indépendante du mode AI normal.
 let lastResetMode = null;
 let firstPlayerBeforeChallenge = null;
@@ -395,25 +394,28 @@ function refreshPlayerNames() {
   currentWhiteName = "White";
 }
 
+function restoreRankedNameField() {
+  if (!playerNameInput || !isRankedOpeningMode()) return;
+  playerNameInput.value = localStorage.getItem("challengePlayerName")?.trim() || "";
+}
+
 function launchChallengeMode() {
   challengeSessionActive = true;
   localStorage.setItem("challengeModeActive", "true");
 
   modeSelect.value = "challenge";
-  aiSelect.value = challengeLevel || "1";
+  aiSelect.value = localStorage.getItem("challengeLevel") || "1";
   // resetGame() applique le choix Challenge lors de l’entrée dans ce mode.
 
-  if (playerNameInput) {
-    playerNameInput.value = "";
-  }
-
-  localStorage.removeItem("challengePlayerName");
-  currentBlackName = "Black";
+  restoreRankedNameField();
+  currentBlackName = localStorage.getItem("challengePlayerName")?.trim() || "Black";
   currentWhiteName = "White";
 
   resetGame();
   forceHomeToolsDisplay();
-  status.textContent = "🔥 Challenge Mode - Enter your name";
+  if (!getTypedPlayerName()) {
+    status.textContent = "🔥 Challenge Mode - Enter your name";
+  }
 
   localStorage.removeItem("challengeMode");
   // Conserver le choix explicite du joueur pour les parties suivantes.
@@ -3533,6 +3535,9 @@ function undoLastLocalMove(numberOfMoves = 1) {
 function resetGame() {
 
   const nextMode = modeSelect.value;
+  if (isRankedOpeningMode() && lastResetMode !== "challenge") {
+    restoreRankedNameField();
+  }
   if (nextMode === "challenge" && lastResetMode !== "challenge") {
     firstPlayerBeforeChallenge = firstPlayerSelect.value;
     firstPlayerSelect.value = getExplicitChallengeFirstPlayer();

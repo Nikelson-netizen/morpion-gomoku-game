@@ -475,6 +475,15 @@ async function initializeGomokuGuestSession() {
     }
 
     window.gomokuGuestId = data.guestId;
+    const serverName = String(data.playerName || "").trim();
+    if (serverName && !["Guest", "Player"].includes(serverName)) {
+      challengeData.playerName = serverName;
+      localStorage.setItem("challengePlayerName", serverName);
+      saveChallengeData();
+      if (isStandaloneChallengePage || isRankedChallengeActive()) {
+        hydratePlayerNameIntoInput();
+      }
+    }
 
     console.log(
       "✅ Gomoku Guest session active"
@@ -796,6 +805,25 @@ async function loadGuestChallengeStats() {
       );
     }
 
+    // Restore the highest level evidenced by authenticated server stats.
+    let restoredLevel = 1;
+    for (const row of data.stats) {
+      const level = String(row.level);
+      if (!VALID_LEVELS.includes(level)) continue;
+      restoredLevel = Math.max(restoredLevel, Number(level));
+      const required = getWinsNeededForNextLevel(level);
+      if (required && Number(row.wins) >= required) {
+        restoredLevel = Math.max(restoredLevel, Number(level) + 1);
+      }
+    }
+    if (data.stats.length) {
+      const level = String(restoredLevel);
+      localStorage.setItem("challengeLevel", level);
+      challengeData.selectedLeaderboardLevel = level;
+      if (pageAiLevelSelect && (isStandaloneChallengePage || isRankedChallengeActive())) {
+        pageAiLevelSelect.value = level;
+      }
+    }
     saveChallengeData();
     renderProfile();
 
@@ -3262,8 +3290,9 @@ function hasChallengeRoundBeenApplied() {
 ========================= */
 
 function startChallenge() {
-  const typedName =
-    getTypedPageName();
+  const storedName = getStoredChallengePlayerName();
+  const typedName = getTypedPageName() || (storedName !== "Player" ? storedName : "");
+  if (typedName && pagePlayerNameInput) pagePlayerNameInput.value = typedName;
 
   if (!typedName) {
     alert(
@@ -4739,7 +4768,7 @@ document.addEventListener(
      * 3. Charger PostgreSQL uniquement
      * si aucun reset vient d'être appliqué.
      */
-    if (!globalResetApplied) {
+    if (window.gomokuGuestId) {
       await loadGuestChallengeStats();
     }
 
