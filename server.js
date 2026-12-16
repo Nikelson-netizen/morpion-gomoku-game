@@ -818,7 +818,8 @@ function isChallengePlayerOnline(
       String(
         connectedSocket.challengePlayerId ||
         ""
-      ).trim() === cleanPlayerId && connectedSocket.connected
+      ).trim() === cleanPlayerId && connectedSocket.connected &&
+      Date.now() - (connectedSocket.rankedPresenceAt || 0) < 60000
     ) {
       return true;
     }
@@ -886,6 +887,22 @@ async function getChallengeLeaderboardFromDatabase(level) {
   })
 );
 }
+
+// Expire stale Ranked presence without disconnecting Online Multiplayer.
+setInterval(() => {
+  let changed = false;
+  for (const connection of io.sockets.sockets.values()) {
+    if (connection.challengePlayerId && Date.now() - (connection.rankedPresenceAt || 0) >= 60000) {
+      setChallengePlayerOffline(connection.challengeLevel, connection.challengePlayerId);
+      connection.challengePlayerId = null;
+      connection.challengePlayerName = null;
+      connection.challengeLevel = null;
+      connection.rankedPresenceAt = 0;
+      changed = true;
+    }
+  }
+  if (changed) for (const level of VALID_LEVELS) broadcastChallengeLeaderboard(level);
+}, 10000).unref();
 
 async function broadcastChallengeLeaderboard(level) {
   const cleanLevel = normalizeLevel(level);
@@ -5704,6 +5721,10 @@ socket.on("registerChallengePlayer", ({ playerId, name, level }) => {
     );
   }
 
+  const presenceChanged = socket.challengePlayerId !== cleanId ||
+    socket.challengeLevel !== cleanLevel ||
+    Date.now() - (socket.rankedPresenceAt || 0) >= 60000;
+  socket.rankedPresenceAt = Date.now();
   socket.challengePlayerId = cleanId;
   socket.challengePlayerName = cleanName;
   socket.challengeLevel = cleanLevel;
@@ -5717,9 +5738,9 @@ socket.on("registerChallengePlayer", ({ playerId, name, level }) => {
     }
   );
 
-  for (const level of VALID_LEVELS) broadcastChallengeLeaderboard(level);
+  if (presenceChanged) for (const level of VALID_LEVELS) broadcastChallengeLeaderboard(level);
 
-  console.log(
+  if (presenceChanged) console.log(
     `🏆 Challenge player registered: ${cleanName} • Level ${cleanLevel}`
   );
 });
@@ -5728,6 +5749,16 @@ socket.on("registerChallengePlayer", ({ playerId, name, level }) => {
    CHALLENGE SOCKET SYNC
    POSTGRESQL
 ========================= */
+
+socket.on("leaveRankedPresence", () => {
+  if (!socket.challengePlayerId) return;
+  setChallengePlayerOffline(socket.challengeLevel, socket.challengePlayerId);
+  socket.challengePlayerId = null;
+  socket.challengePlayerName = null;
+  socket.challengeLevel = null;
+  socket.rankedPresenceAt = 0;
+  for (const level of VALID_LEVELS) broadcastChallengeLeaderboard(level);
+});
 
 socket.on(
   "updateChallengePoints",

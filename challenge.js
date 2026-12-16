@@ -106,10 +106,54 @@ async function registerRankedPresence(challengeSocket, payload) {
   if (!window.gomokuGuestId && window.gomokuGuestSessionReady) {
     await window.gomokuGuestSessionReady;
   }
-  if (!challengeSocket || !window.gomokuGuestId || !isRankedChallengeActive()) return;
+  if (!challengeSocket?.connected || !window.gomokuGuestId || !rankedPresenceVisible()) return;
   challengeSocket.emit("registerChallengePlayer", {
     ...payload, playerId: String(window.gomokuGuestId)
   });
+}
+
+// Presence only: never changes scoring or player identity.
+function rankedPresenceVisible() {
+  return !document.hidden && (isStandaloneChallengePage
+    ? isRankedChallengeActive()
+    : pageModeSelect?.value === "challenge" &&
+      document.getElementById("challengeType")?.value === "ranked");
+}
+let rankedPresenceSocket = null;
+let rankedPresenceSent = false;
+function refreshRankedPresence() {
+  const connection = getChallengeSocket();
+  if (connection !== rankedPresenceSocket) {
+    rankedPresenceSocket = connection;
+    rankedPresenceSent = false;
+  }
+  if (!connection?.connected) { rankedPresenceSent = false; return; }
+  if (!rankedPresenceVisible() || !window.gomokuGuestId) {
+    if (rankedPresenceSent) connection.emit("leaveRankedPresence");
+    rankedPresenceSent = false;
+    return;
+  }
+  const name = String(challengeData.playerName || "").trim();
+  if (!name || name === "Player" || name === "Guest") return;
+  connection.emit("registerChallengePlayer", {
+    playerId: String(window.gomokuGuestId), name,
+    level: getCurrentChallengeLevel()
+  });
+  rankedPresenceSent = true;
+}
+function startRankedPresenceMonitoring() {
+  if (window.__rankedPresenceMonitoring) return;
+  window.__rankedPresenceMonitoring = true;
+  setInterval(refreshRankedPresence, 15000);
+  document.addEventListener("visibilitychange", refreshRankedPresence);
+  document.addEventListener("change", () => setTimeout(refreshRankedPresence, 0));
+  window.addEventListener("pageshow", refreshRankedPresence);
+  window.addEventListener("pagehide", () => {
+    if (rankedPresenceSent && rankedPresenceSocket?.connected)
+      rankedPresenceSocket.emit("leaveRankedPresence");
+    rankedPresenceSent = false;
+  });
+  refreshRankedPresence();
 }
 
 /* =========================
@@ -2800,6 +2844,7 @@ function registerChallengeSocketListeners() {
   challengeSocket.on(
     "connect",
     async () => {
+      refreshRankedPresence();
       await checkGlobalChallengeReset();
       await fetchAllLeaderboardsFromServer();
 
@@ -4813,6 +4858,7 @@ document.addEventListener(
      * du reset global.
      */
     startChallengeResetMonitoring();
+    startRankedPresenceMonitoring();
 
     renderAll();
 
