@@ -10,12 +10,21 @@ const path = require("path");
 
 const { Pool } = require("pg");
 
-const pool = process.env.DATABASE_URL
+// Render uses its production database; local tests must use a separate database.
+const onRender = process.env.RENDER === "true";
+const databaseUrl = onRender ? process.env.DATABASE_URL : process.env.DATABASE_URL_LOCAL;
+if (!databaseUrl) throw new Error(onRender ? "DATABASE_URL missing" : "DATABASE_URL_LOCAL required: use a separate test database");
+if (!onRender && process.env.DATABASE_URL) {
+  const local = new URL(databaseUrl), prod = new URL(process.env.DATABASE_URL);
+  if (local.hostname === prod.hostname && local.pathname === prod.pathname ||
+      local.hostname.split(".")[0] === prod.hostname.split(".")[0] && local.pathname === prod.pathname) {
+    throw new Error("Local database must not be the production database");
+  }
+}
+const pool = databaseUrl
   ? new Pool({
-      connectionString: process.env.DATABASE_URL,
-      ssl: {
-        rejectUnauthorized: false
-      },
+      connectionString: databaseUrl,
+      ssl: !onRender && ["localhost", "127.0.0.1", "[::1]"].includes(new URL(databaseUrl).hostname) ? false : { rejectUnauthorized: false },
       max: 5,
       connectionTimeoutMillis: 10000
     })
@@ -959,6 +968,7 @@ function getAvailableTournaments() {
       name: tournament.name,
       code: tournament.code,
       organizer: tournament.organizer || tournament.creator,
+      players: Array.isArray(tournament.players) ? [...tournament.players] : [],
       playersCount: Array.isArray(tournament.players)
         ? tournament.players.length
         : 0,
@@ -966,6 +976,18 @@ function getAvailableTournaments() {
     }));
 }
 
+function sendTournamentMemberships(socket) {
+  const identity = getTournamentIdentity(socket);
+  const memberships = [];
+  if (identity) for (const [code, tournament] of tournaments) {
+    const ids = tournamentIdentities.get(code);
+    if (!ids || closingTournaments.has(tournament)) continue;
+    const role = ids.organizer === identity ? "organizer" : "player";
+    const name = role === "organizer" ? tournament.organizer : Object.keys(ids.players || {}).find(n => ids.players[n] === identity);
+    if (name) memberships.push({code, name, role, title: tournament.name});
+  }
+  socket.emit("tournamentMemberships", memberships);
+}
 function broadcastAvailableTournaments() {
   io.emit("tournamentAvailableUpdated", getAvailableTournaments());
 }
@@ -2677,7 +2699,7 @@ function startTournamentReconnectTimer(
           tournament.code
         );
 
-      if (!currentTournament) {
+      if (!currentTournament || closingTournaments.has(currentTournament)) {
         return;
       }
 
@@ -3526,6 +3548,7 @@ socket.on(
 );
 
 socket.on("getAvailableTournaments", () => {
+  sendTournamentMemberships(socket);
   socket.emit(
     "tournamentAvailableUpdated",
     getAvailableTournaments()
@@ -3551,6 +3574,11 @@ if (!identity) {
       const cleanCode = String(code || "")
         .trim()
         .toUpperCase();
+      if (socket.tournamentMatchId && socket.tournamentCode !== cleanCode) {
+        socket.emit("tournamentError", {message: "Finish or leave your current match before opening another tournament."});
+        return;
+      }
+
 
       const cleanTournamentName = String(name || "")
         .trim()
@@ -3641,7 +3669,9 @@ socket.tournamentChatRoom =
 
       socket.emit("tournamentCreated", {
         success: true,
-        tournament
+        tournament,
+        playerName: cleanPlayerName,
+        role: "player"
       });
 
       io.emit("tournamentUpdated", tournament);
@@ -3666,6 +3696,11 @@ socket.on(
       const cleanCode = String(code || "")
         .trim()
         .toUpperCase();
+      if (socket.tournamentMatchId && socket.tournamentCode !== cleanCode) {
+        socket.emit("tournamentError", {message: "Finish or leave your current match before opening another tournament."});
+        return;
+      }
+
 
       const cleanPlayerName = sanitizeName(playerName);
 
@@ -3678,7 +3713,7 @@ socket.on(
 
       const tournament = tournaments.get(cleanCode);
 
-      if (!tournament) {
+      if (!tournament || closingTournaments.has(tournament)) {
         socket.emit("tournamentError", {
           message: "Tournament not found."
         });
@@ -3703,6 +3738,9 @@ if (identities.organizer === identity) {
   socket.tournamentPlayerName =
     tournament.organizer;
 
+  if (socket.tournamentChatRoom) socket.leave(socket.tournamentChatRoom);
+  socket.tournamentChatRoom = `tournament-chat-${cleanCode}`;
+  socket.join(socket.tournamentChatRoom);
   socket.emit("tournamentJoined", {
     success: true,
     tournament,
@@ -3849,7 +3887,7 @@ socket.on(
 
       const tournament = tournaments.get(cleanCode);
 
-      if (!tournament) {
+      if (!tournament || closingTournaments.has(tournament)) {
         socket.emit("tournamentError", {
           message: "Tournament not found."
         });
@@ -3996,17 +4034,8 @@ if (
      * Le tournoi doit être complètement
      * terminé avant sa fermeture.
      */
-    if (!tournament.finished) {
-      socket.emit(
-        "tournamentError",
-        {
-          message:
-            "The tournament is not finished yet."
-        }
-      );
-
-      return;
-    }
+    // Organizer may cancel an unfinished tournament as well.
+    const wasFinished = Boolean(tournament.finished);
 
     /*
      * Informer tous les utilisateurs
@@ -4025,22 +4054,14 @@ try {
   return;
 }
 
-    for (
-      const connectedSocket
-      of io.sockets.sockets.values()
-    ) {
-      if (
-        connectedSocket.tournamentCode ===
-        cleanCode
-      ) {
-        connectedSocket.emit(
-          "tournamentClosed",
-          {
-            tournamentCode: cleanCode,
-            message:
-              "🏁 The organizer closed the tournament."
-          }
-        );
+    // Notify every connected client, including members viewing another tournament.
+    io.emit("tournamentClosed", {
+      tournamentCode: cleanCode,
+      message: wasFinished ? "🏁 The organizer closed the tournament." : "🏁 The organizer cancelled the tournament."
+    });
+    for (const item of tournament.matches || []) {
+      for (const name of [item.player1, item.player2]) {
+        clearTournamentReconnectTimer(cleanCode, item.id, name);
       }
     }
 
@@ -4145,6 +4166,8 @@ connectedSocket.tournamentCode =
 
     tournaments.delete(cleanCode);
     tournamentIdentities.delete(cleanCode);
+    broadcastAvailableTournaments();
+    for (const peer of io.sockets.sockets.values()) sendTournamentMemberships(peer);
 
     broadcastMatches();
     broadcastPlayers();
@@ -4166,13 +4189,18 @@ connectedSocket.tournamentCode =
       const cleanCode = String(tournamentCode || "")
         .trim()
         .toUpperCase();
+      if (socket.tournamentMatchId && socket.tournamentCode !== cleanCode) {
+        socket.emit("tournamentError", {message: "Finish or leave your current match before opening another tournament."});
+        return;
+      }
+
 
       const cleanMatchId = String(matchId || "").trim();
       const cleanPlayerName = sanitizeName(playerName);
 
       const tournament = tournaments.get(cleanCode);
 
-      if (!tournament) {
+      if (!tournament || closingTournaments.has(tournament)) {
         socket.emit("tournamentError", {
           message: "Tournament not found."
         });
@@ -4961,7 +4989,7 @@ socket.on(
     const tournament =
       tournaments.get(cleanCode);
 
-    if (!tournament) {
+    if (!tournament || closingTournaments.has(tournament)) {
       socket.emit("tournamentError", {
         message: "Tournament not found."
       });
@@ -5270,6 +5298,7 @@ emitMatchState(match);
 
       if (
         !tournamentMatch ||
+        closingTournaments.has(tournament) ||
         tournamentMatch.status !== "playing" ||
         !io.sockets.sockets.has(match.blackId) ||
         !io.sockets.sockets.has(match.whiteId)
@@ -5646,6 +5675,7 @@ io.to(currentMatch.id).emit(
   tournamentMatch.waitingPlayer = null;
 
   setTimeout(() => {
+    if (tournaments.get(tournament.code) !== tournament || closingTournaments.has(tournament)) return;
     const finishedMatch =
       findMatchById(finishedMatchId);
 

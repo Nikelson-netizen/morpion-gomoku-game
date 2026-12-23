@@ -601,12 +601,20 @@ function resumeTournament(code) {
   tournamentPlayerNameInput.value = member.name;
   socket.emit("joinTournament", {code, playerName: member.name});
 }
-function acceptTournamentMembership(tournament, role) {
+let endTournamentBtn;
+function updateEndTournamentButton() {
+  if (!endTournamentBtn) return;
+  endTournamentBtn.hidden = modeSelect.value !== "tournament" || tournamentMemberships[activeTournamentCode]?.role !== "organizer";
+  endTournamentBtn.style.display = endTournamentBtn.hidden ? "none" : "inline-block";
+}
+function acceptTournamentMembership(tournament, role, confirmedName) {
   const code = tournament.code;
-  const name = role === "organizer" ? tournament.organizer : tournamentPlayerNameInput.value.trim();
+  const name = role === "organizer" ? tournament.organizer : confirmedName || tournamentMemberships[code]?.name || tournamentPlayerNameInput.value.trim();
+  if (activeTournamentCode !== code) { hideTournamentTrophy(); currentFinishedTournamentCode = null; }
   tournamentMemberships[code] = {name, role, title: tournament.name};
   persistTournamentMemberships();
   activeTournamentCode = code;
+  updateEndTournamentButton();
   tournamentCodeInput.value = code;
   tournamentPlayerNameInput.value = name;
   renderAvailableTournaments(availableTournamentCache);
@@ -691,6 +699,11 @@ joinBtn.addEventListener("click", () => {
     item.appendChild(name);
     item.appendChild(organizer);
     item.appendChild(players);
+    if (Array.isArray(tournament.players)) {
+      const roster = document.createElement("div");
+      roster.textContent = tournament.players.map((name, i) => `${i + 1}. ${name}`).join(" · ");
+      item.appendChild(roster);
+    }
     item.appendChild(code);
     item.appendChild(joinBtn);
 
@@ -699,6 +712,7 @@ joinBtn.addEventListener("click", () => {
 }
 
 function updateModeSpecificUI() {
+  updateEndTournamentButton();
   const mode = modeSelect?.value || "pvp";
 
   const restartBtn = document.getElementById("reset");
@@ -2488,6 +2502,7 @@ socket.on(
     winnerName,
     message
   }) => {
+    if (modeSelect.value !== "tournament" || !activeTournamentCode) return;
     stopTournamentCountdown(false);
 
     if (tournamentTurnTimerValue) {
@@ -2514,6 +2529,7 @@ socket.on(
     player2Wins,
     standings
   }) => {
+    if (modeSelect.value !== "tournament" || !activeTournamentCode) return;
 
     stopTournamentCountdown(true);
 
@@ -2571,6 +2587,7 @@ socket.on(
      * après quelques secondes.
      */
     setTimeout(() => {
+      if (activeTournamentCode !== tournamentCode || modeSelect.value !== "tournament") return;
       renderTournamentStandings(
         standings || []
       );
@@ -2588,12 +2605,7 @@ socket.on(
   }
 );
 
-socket.on(
-  "tournamentClosed",
-  ({
-    tournamentCode,
-    message
-  }) => {
+function clearClosedTournament(tournamentCode, message) {
     console.log(
       "🏁 Tournament closed:",
       tournamentCode
@@ -2604,6 +2616,8 @@ socket.on(
     renderAvailableTournaments(availableTournamentCache.filter(t => t.code !== tournamentCode));
     if (tournamentCode !== activeTournamentCode) return;
     activeTournamentCode = null;
+    updateEndTournamentButton();
+    if (startTournamentBtn) startTournamentBtn.style.display = "none";
     if (modeSelect.value !== "tournament") return;
     stopTournamentConfetti();
     hideTournamentTrophy();
@@ -2693,8 +2707,8 @@ socket.on(
         message ||
         "🏁 Tournament closed.";
     }
-  }
-);
+}
+socket.on("tournamentClosed", ({tournamentCode, message}) => clearClosedTournament(tournamentCode, message));
 
 socket.on(
   "tournamentSeriesClosed",
@@ -2706,6 +2720,7 @@ socket.on(
     player1Wins,
     player2Wins
   }) => {
+    if (modeSelect.value !== "tournament" || !activeTournamentCode) return;
     /*
  * Ne pas vider la grille.
  * On conserve le dernier match qui a donné la victoire.
@@ -2749,13 +2764,25 @@ if (shareContainer) {
   }
 );
 
+socket.on("tournamentMemberships", (memberships) => {
+  const previousCode = activeTournamentCode;
+  tournamentMemberships = Object.create(null);
+  for (const {code, ...member} of memberships || []) tournamentMemberships[code] = member;
+  persistTournamentMemberships();
+  renderAvailableTournaments(availableTournamentCache);
+  if (previousCode && !tournamentMemberships[previousCode]) {
+    // A tournament may have been closed while this device was offline.
+    clearClosedTournament(previousCode, "🏁 Tournament no longer available.");
+  }
+  updateEndTournamentButton();
+});
 socket.on("tournamentAvailableUpdated", (tournaments) => {
   console.log("🏆 Available tournaments:", tournaments);
   renderAvailableTournaments(tournaments);
 });
 
-socket.on("tournamentJoined", ({ tournament, role }) => {
-  acceptTournamentMembership(tournament, role === "organizer" ? "organizer" : "player");
+socket.on("tournamentJoined", ({ tournament, role, playerName }) => {
+  acceptTournamentMembership(tournament, role === "organizer" ? "organizer" : "player", playerName);
   tournamentInfo.innerHTML = `
 🏆 ${tournament.name}<br>
 👑  Organizer: ${tournament.organizer || tournament.creator}<br>
@@ -2815,7 +2842,7 @@ socket.on("tournamentMatchRoomUpdated", ({
     match
   });
 
-  if (!match) return;
+  if (!match || tournamentCode !== activeTournamentCode || modeSelect.value !== "tournament") return;
 
   const myName =
     tournamentPlayerNameInput?.value.trim() || "";
@@ -2877,6 +2904,7 @@ socket.on(
     matchId,
     waitingPlayer
   }) => {
+    if (tournamentCode !== activeTournamentCode || modeSelect.value !== "tournament") return;
     lockBoard();
 
 gameOver = false;
@@ -2912,6 +2940,8 @@ isTournamentMatchActive = false;
 );
 
 socket.on("tournamentError", ({ message }) => {
+  if (closeTournamentBtn) { closeTournamentBtn.disabled = false; closeTournamentBtn.textContent = "🏁 Close Tournament"; }
+  if (endTournamentBtn) endTournamentBtn.disabled = false;
   alert(message);
 });
 
@@ -2959,10 +2989,7 @@ socket.on("tournamentError", ({ message }) => {
       return;
     }
 
-    const currentCode =
-      tournamentCodeInput?.value
-        .trim()
-        .toUpperCase() || "";
+    const currentCode = activeTournamentCode;
 
     /*
      * Sécurité supplémentaire côté client :
@@ -2970,9 +2997,7 @@ socket.on("tournamentError", ({ message }) => {
      * ne correspond pas au tournoi ouvert.
      */
     if (
-      currentCode &&
-      tournamentCode !==
-        currentCode
+      tournamentCode !== currentCode
     ) {
       return;
     }
@@ -4353,6 +4378,20 @@ function initTournamentControls() {
 
   startTournamentBtn =
     document.getElementById("startTournamentBtn");
+  if (startTournamentBtn && !endTournamentBtn) {
+    endTournamentBtn = document.createElement("button");
+    endTournamentBtn.type = "button";
+    endTournamentBtn.textContent = "🏁 End Tournament";
+    endTournamentBtn.style.cssText = "background:#b91c1c;color:white;margin:6px;";
+    startTournamentBtn.insertAdjacentElement("afterend", endTournamentBtn);
+    endTournamentBtn.addEventListener("click", () => {
+      const code = activeTournamentCode;
+      if (!socket?.connected || !code || tournamentMemberships[code]?.role !== "organizer") return;
+      if (!confirm(`End tournament ${code} for everyone? All tournament progress will be deleted.`)) return;
+      socket.emit("closeTournament", {code});
+    });
+    updateEndTournamentButton();
+  }
 
     tournamentFormFields =
   document.getElementById("tournamentFormFields");
@@ -4501,10 +4540,7 @@ tournamentNameField =
         tournamentPlayerNameInput?.value.trim() ||
         document.getElementById("playerName")?.value.trim();
 
-      const code =
-        tournamentCodeInput?.value
-          .trim()
-          .toUpperCase();
+      const code = activeTournamentCode;
 
       if (!playerName) {
         alert("Please enter the organizer name.");
@@ -4544,12 +4580,16 @@ function renderTournamentPlayers(tournament) {
 
   if (!tournamentPlayersList || !tournament || !Array.isArray(tournament.players)) return;
 
-  tournamentPlayersList.innerHTML = `
-    Players: ${tournament.players.length}/10<br>
-    ${tournament.players.map((name, index) =>
-      `${index + 1}. ${name}${name === (tournament.organizer || tournament.creator) ? " 👑" : ""}`
-    ).join("<br>")}
-  `;
+  if (tournament.code !== activeTournamentCode) return;
+  tournamentPlayersList.replaceChildren();
+  const heading = document.createElement("div");
+  heading.textContent = `${tournament.name} (${tournament.code}) — Players: ${tournament.players.length}/10`;
+  tournamentPlayersList.appendChild(heading);
+  tournament.players.forEach((name, index) => {
+    const row = document.createElement("div");
+    row.textContent = `${index + 1}. ${name}`;
+    tournamentPlayersList.appendChild(row);
+  });
 }
 
 function renderTournamentStandings(
@@ -4786,15 +4826,10 @@ function renderTournamentMatches(tournament) {
             return;
           }
 
-          const tournamentCode =
-            tournamentCodeInput?.value
-              .trim()
-              .toUpperCase() ||
-            tournament.code;
+          const tournamentCode = tournament.code;
+          if (tournamentCode !== activeTournamentCode) return;
 
-          const playerName =
-            tournamentPlayerNameInput?.value
-              .trim() || "";
+          const playerName = tournamentMemberships[tournamentCode]?.name || "";
 
           if (!playerName) {
             alert(
@@ -4842,11 +4877,8 @@ function renderTournamentMatches(tournament) {
           const tournamentMatchId =
             button.dataset.matchId;
 
-          const tournamentCode =
-            tournamentCodeInput?.value
-              .trim()
-              .toUpperCase() ||
-            tournament.code;
+          const tournamentCode = tournament.code;
+          if (tournamentCode !== activeTournamentCode) return;
 
           if (!tournamentCode) {
             alert(
