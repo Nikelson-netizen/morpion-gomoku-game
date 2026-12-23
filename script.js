@@ -509,6 +509,24 @@ let matchScore = {
   white: 0
 };
 
+// Persistent tournament token
+function getTournamentToken() {
+  const key = "gomokuTournamentTokenV1";
+  try {
+    let token = localStorage.getItem(key);
+    if (!token || !/^[a-f0-9]{64}$/.test(token)) {
+      const bytes = new Uint8Array(32);
+      window.crypto.getRandomValues(bytes);
+      token = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+      localStorage.setItem(key, token);
+    }
+    return token;
+  } catch (error) {
+    console.error("Tournament identity unavailable", error);
+    return null;
+  }
+}
+
 let socket = null;
 let isOnlineRegistered = false;
 let myPlayerName = "";
@@ -565,14 +583,56 @@ function resetMatchScore() {
   renderMatchScore();
 }
 
+// Remember only registrations acknowledged by the server.
+const tournamentMembershipKey = "gomokuTournamentMembershipsV1";
+let activeTournamentCode = null;
+let availableTournamentCache = [];
+let tournamentMemberships = Object.create(null);
+try {
+  Object.assign(tournamentMemberships, JSON.parse(localStorage.getItem(tournamentMembershipKey) || "{}"));
+} catch (_) {}
+function persistTournamentMemberships() {
+  try { localStorage.setItem(tournamentMembershipKey, JSON.stringify(tournamentMemberships)); } catch (_) {}
+}
+function resumeTournament(code) {
+  const member = tournamentMemberships[code];
+  if (!member || !socket?.connected) return;
+  tournamentCodeInput.value = code;
+  tournamentPlayerNameInput.value = member.name;
+  socket.emit("joinTournament", {code, playerName: member.name});
+}
+function acceptTournamentMembership(tournament, role) {
+  const code = tournament.code;
+  const name = role === "organizer" ? tournament.organizer : tournamentPlayerNameInput.value.trim();
+  tournamentMemberships[code] = {name, role, title: tournament.name};
+  persistTournamentMemberships();
+  activeTournamentCode = code;
+  tournamentCodeInput.value = code;
+  tournamentPlayerNameInput.value = name;
+  renderAvailableTournaments(availableTournamentCache);
+  if (startTournamentBtn) startTournamentBtn.style.display = role === "organizer" && !tournament.started ? "inline-block" : "none";
+  renderTournamentPlayers(tournament);
+  renderTournamentMatches(tournament);
+  renderTournamentStandings(tournament.standings || []);
+}
 function renderAvailableTournaments(tournaments) {
   const list = document.getElementById("availableTournamentsList");
   if (!list) return;
 
+  availableTournamentCache = Array.isArray(tournaments) ? tournaments : [];
+  tournaments = availableTournamentCache;
   list.innerHTML = "";
+  for (const [code, member] of Object.entries(tournamentMemberships)) {
+    const resume = document.createElement("button");
+    resume.type = "button";
+    resume.textContent = `Open ${member.title || code} (${code})`;
+    resume.style.margin = "4px";
+    resume.addEventListener("click", () => resumeTournament(code));
+    list.appendChild(resume);
+  }
 
   if (!Array.isArray(tournaments) || tournaments.length === 0) {
-    list.textContent = "No tournament available.";
+    if (!list.childElementCount) list.textContent = "No tournament available.";
     return;
   }
 
@@ -603,8 +663,10 @@ const isFull =
   tournament.playersCount >= tournament.maxPlayers;
 
 joinBtn.type = "button";
-joinBtn.textContent = isFull ? "Full" : "Join";
-joinBtn.disabled = isFull;
+const membership = tournamentMemberships[tournament.code];
+joinBtn.textContent = membership ? (membership.role === "organizer" ? "Organizer" : "Joined") : isFull ? "Full" : "Join";
+joinBtn.disabled = Boolean(membership) || isFull;
+if (membership) { joinBtn.style.background = "#777"; joinBtn.style.color = "white"; joinBtn.style.opacity = "1"; }
 joinBtn.style.marginTop = "6px";
 
 joinBtn.addEventListener("click", () => {
@@ -902,8 +964,7 @@ function showTournamentTrophy({
       .trim() || "";
 
   const isOrganizer =
-    currentTournamentPlayerName ===
-    organizer;
+    tournamentMemberships[activeTournamentCode]?.role === "organizer";
 
   if (closeTournamentBtn) {
     closeTournamentBtn.hidden =
@@ -1897,7 +1958,7 @@ if (
   modeSelect.value === "online" ||
   isTournamentMatchActive
 ) {
-    if (!socket) return;
+    if (!socket?.connected) return;
     if (!myColor) return;
 
     if (currentPlayer !== myColor) {
@@ -2324,7 +2385,7 @@ function initSocket() {
     return;
   }
 
-  socket = io();
+  socket = io({ auth: { tournamentToken: getTournamentToken() } });
 
   socket.on("connect", () => {
   const onlineSessionActive =
@@ -2358,6 +2419,7 @@ function initSocket() {
 });
 
   socket.on("tournamentCreated", ({ tournament }) => {
+  acceptTournamentMembership(tournament, "organizer");
   tournamentInfo.innerHTML = `
 🏆 ${tournament.name}<br>
 👑  Organizer: ${tournament.organizer || tournament.creator}<br>
@@ -2480,6 +2542,7 @@ socket.on(
     standings,
     finalMatch
   }) => {
+    if (modeSelect.value !== "tournament" || tournamentCode !== activeTournamentCode) return;
     currentFinishedTournamentCode =
   tournamentCode;
     console.log(
@@ -2536,6 +2599,12 @@ socket.on(
       tournamentCode
     );
 
+    delete tournamentMemberships[tournamentCode];
+    persistTournamentMemberships();
+    renderAvailableTournaments(availableTournamentCache.filter(t => t.code !== tournamentCode));
+    if (tournamentCode !== activeTournamentCode) return;
+    activeTournamentCode = null;
+    if (modeSelect.value !== "tournament") return;
     stopTournamentConfetti();
     hideTournamentTrophy();
     stopTournamentCountdown(true);
@@ -2685,7 +2754,8 @@ socket.on("tournamentAvailableUpdated", (tournaments) => {
   renderAvailableTournaments(tournaments);
 });
 
-socket.on("tournamentJoined", ({ tournament }) => {
+socket.on("tournamentJoined", ({ tournament, role }) => {
+  acceptTournamentMembership(tournament, role === "organizer" ? "organizer" : "player");
   tournamentInfo.innerHTML = `
 🏆 ${tournament.name}<br>
 👑  Organizer: ${tournament.organizer || tournament.creator}<br>
@@ -2699,6 +2769,7 @@ playersToggle.textContent = "▼";
 });
 
 socket.on("tournamentUpdated", (tournament) => {
+  if (modeSelect.value !== "tournament" || tournament.code !== activeTournamentCode) return;
 
   playersContent.style.display = "block";
 playersToggle.textContent = "▼";
@@ -2713,6 +2784,7 @@ renderTournamentStandings(
 });
 
 socket.on("tournamentStarted", (tournament) => {
+  if (modeSelect.value !== "tournament" || tournament.code !== activeTournamentCode) return;
 hideTournamentTrophy();
   console.log("Tournament started:", tournament);
 
@@ -2845,9 +2917,17 @@ socket.on("tournamentError", ({ message }) => {
 
   socket.on("connect", () => {
     socket.emit("getAvailableTournaments");
+    if (modeSelect.value === "tournament" && activeTournamentCode) resumeTournament(activeTournamentCode);
     console.log("✅ Connected to server:", socket.id);
   });
 
+  socket.on("disconnect", () => {
+    if (modeSelect.value === "tournament") {
+      isTournamentMatchActive = false;
+      stopTournamentCountdown(true);
+      lockBoard();
+    }
+  });
   socket.on("receiveMessage", ({ name, message }) => {
     addChatMessage(name, message);
 
@@ -4390,6 +4470,11 @@ tournamentNameField =
         return;
       }
 
+      if (tournamentMemberships[code]) {
+        resumeTournament(code);
+        return;
+      }
+      if (!getTournamentToken()) { alert("Tournament identity unavailable."); return; }
       console.log(
         "📤 Sending joinTournament:",
         {
@@ -4516,7 +4601,7 @@ function renderTournamentMatches(tournament) {
   tournamentMatchesToggle.textContent = "▼";
 
   const currentPlayerName =
-    tournamentPlayerNameInput?.value.trim() || "";
+    tournamentMemberships[tournament.code]?.name || "";
 
   const organizerName =
     tournament.organizer ||
@@ -4524,7 +4609,7 @@ function renderTournamentMatches(tournament) {
     "";
 
   const isOrganizer =
-    currentPlayerName === organizerName;
+    tournamentMemberships[tournament.code]?.role === "organizer";
 
   tournamentMatchesList.innerHTML = tournament.matches
     .map((match, index) => {

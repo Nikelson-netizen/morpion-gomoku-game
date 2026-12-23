@@ -665,6 +665,292 @@ const onlinePlayers = new Map();
 const publicMatches = [];
 const pendingInvites = new Map();
 const tournaments = new Map();
+const tournamentIdentities = new Map();
+
+// Persistent tournament player identity
+function getTournamentIdentity(socket) {
+  const token = socket.handshake.auth?.tournamentToken;
+
+  if (
+    typeof token !== "string" ||
+    !/^[a-f0-9]{64}$/.test(token)
+  ) {
+    return null;
+  }
+
+  return guestCrypto
+    .createHash("sha256")
+    .update(token)
+    .digest("hex");
+}
+
+/* =========================
+   TOURNAMENT DATABASE
+========================= */
+
+async function initializeTournamentDatabase() {
+  if (!pool) {
+    throw new Error("Tournament database unavailable");
+  }
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS gomoku_tournaments (
+      code TEXT PRIMARY KEY,
+      data JSONB NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
+  console.log("Tournament database ready");
+}
+
+
+/* =========================
+   SAVE TOURNAMENT
+========================= */
+
+const tournamentSaveQueues = new Map();
+const closingTournaments = new WeakSet();
+
+async function saveTournamentToDatabase(tournament) {
+  if (!pool) {
+    throw new Error("Tournament database unavailable");
+  }
+
+  
+const code = tournament.code;
+
+if (
+  closingTournaments.has(tournament) ||
+  tournaments.get(code) !== tournament
+) {
+  throw new Error("Tournament is closing or deleted");
+}
+
+const activeMatches = publicMatches
+  .filter(
+    (match) =>
+      match.isTournamentMatch &&
+      match.tournamentCode === code
+  )
+  .map(buildTournamentMatchSnapshot)
+  .filter(Boolean);
+
+const data = JSON.stringify({
+  ...tournament,
+  activeMatches,
+  privateIdentities:
+    tournamentIdentities.get(code) || {}
+});
+
+  const previous =
+    tournamentSaveQueues.get(code) || Promise.resolve();
+
+  const current = previous.catch(() => {}).then(async () => {
+    await pool.query(
+      `
+      INSERT INTO gomoku_tournaments (code, data)
+      VALUES ($1, $2::jsonb)
+      ON CONFLICT (code)
+      DO UPDATE SET
+        data = EXCLUDED.data,
+        updated_at = NOW()
+      `,
+      [code, data]
+    );
+
+    console.log("Tournament saved:", code);
+  });
+
+  tournamentSaveQueues.set(code, current);
+
+  try {
+    await current;
+  } finally {
+    if (tournamentSaveQueues.get(code) === current) {
+      tournamentSaveQueues.delete(code);
+    }
+  }
+}
+
+/* =========================
+   RESTORE TOURNAMENTS
+========================= */
+
+async function loadTournamentsFromDatabase() {
+  if (!pool) {
+    throw new Error("Tournament database unavailable");
+  }
+
+  const result = await pool.query(`
+    SELECT code, data
+    FROM gomoku_tournaments
+  `);
+
+  for (const row of result.rows) {
+    const {
+      privateIdentities,
+      activeMatches = [],
+      ...tournamentData
+    } = row.data;
+
+    tournamentIdentities.set(
+      row.code,
+      privateIdentities || {}
+    );
+
+    tournamentData.organizerSocketId = null;
+
+    for (const match of tournamentData.matches || []) {
+      match.playerSockets = {};
+      match.joinedPlayers = [];
+
+      if (match.status !== "finished") {
+        match.status = "waiting";
+        match.waitingPlayer = null;
+      }
+    }
+
+    tournaments.set(row.code, tournamentData);
+
+    for (const snapshot of activeMatches) {
+      if (!snapshot) continue;
+
+      const tournamentMatch =
+        (tournamentData.matches || []).find(
+          item => item.id === snapshot.tournamentMatchId
+        );
+
+      if (
+        !tournamentMatch ||
+        tournamentMatch.status === "finished"
+      ) {
+        continue;
+      }
+
+      const liveMatch = {
+        ...snapshot,
+
+        blackId: null,
+        whiteId: null,
+        nextStarterId: null,
+
+        spectators: new Set(),
+
+        isTournamentMatch: true,
+        tournamentCode: row.code,
+
+        turnTimer: null,
+        turnDeadline: null,
+
+        restoredFromDatabase: true
+      };
+
+      publicMatches.push(liveMatch);
+
+      tournamentMatch.liveMatchId = liveMatch.id;
+    }
+  }
+
+  console.log(
+    "Tournaments restored:", tournaments.size
+  );
+
+  console.log(
+    "Tournament matches restored:",
+    publicMatches.filter(
+      match => match.isTournamentMatch
+    ).length
+  );
+}
+
+
+/* =========================
+   DELETE TOURNAMENT
+========================= */
+
+async function deleteTournamentFromDatabase(code) {
+  if (!pool) {
+    throw new Error("Tournament database unavailable");
+  }
+
+  const tournament = tournaments.get(code);
+
+  if (!tournament || closingTournaments.has(tournament)) {
+    throw new Error("Tournament unavailable or already closing");
+  }
+
+  closingTournaments.add(tournament);
+
+  const previous =
+    tournamentSaveQueues.get(code) || Promise.resolve();
+
+  const current = previous.catch(() => {}).then(async () => {
+    await pool.query(
+      "DELETE FROM gomoku_tournaments WHERE code = $1",
+      [code]
+    );
+
+    console.log("Tournament deleted:", code);
+  });
+
+  tournamentSaveQueues.set(code, current);
+
+  try {
+    await current;
+  } catch (error) {
+    closingTournaments.delete(tournament);
+    throw error;
+  } finally {
+    if (tournamentSaveQueues.get(code) === current) {
+      tournamentSaveQueues.delete(code);
+    }
+  }
+}
+
+/* =========================
+   TOURNAMENT MATCH SNAPSHOT
+========================= */
+
+function buildTournamentMatchSnapshot(match) {
+  if (!match || !match.isTournamentMatch) {
+    return null;
+  }
+
+  return {
+    id: match.id,
+    tournamentCode: match.tournamentCode,
+    tournamentMatchId: match.tournamentMatchId,
+
+    board: [...match.board],
+
+    blackName: match.blackName,
+    whiteName: match.whiteName,
+
+    nextStarterName:
+  match.nextStarterId === match.blackId
+    ? match.blackName
+    : match.nextStarterId === match.whiteId
+      ? match.whiteName
+      : null,
+
+    currentPlayer: match.currentPlayer,
+    gameOver: match.gameOver,
+    winnerName: match.winnerName || null,
+
+    matchScore: {
+      ...(match.matchScore || {
+        black: 0,
+        white: 0
+      })
+    },
+
+    winningCells: match.winningCells || [],
+    lastMove: match.lastMove ?? null,
+    turnDeadline: match.turnDeadline || null
+  };
+}
 
 function getAvailableTournaments() {
   return Array.from(tournaments.values())
@@ -1188,14 +1474,25 @@ function removeMatchById(matchId) {
   }
 }
 
+
 function removeAllMatchesForPlayer(socketId) {
   for (let i = publicMatches.length - 1; i >= 0; i--) {
     const match = publicMatches[i];
-    if (match.blackId === socketId || match.whiteId === socketId) {
+
+    // Protect tournament matches
+    if (match.isTournamentMatch) {
+      continue;
+    }
+
+    if (
+      match.blackId === socketId ||
+      match.whiteId === socketId
+    ) {
       publicMatches.splice(i, 1);
     }
   }
 }
+
 
 function getPlayerColor(match, socketId) {
   if (match.blackId === socketId) return "black";
@@ -1667,7 +1964,15 @@ function updateTournamentStandings(tournament, tournamentMatch) {
       return b.gamesWon - a.gamesWon;
     }
 
+    
     return a.gamesLost - b.gamesLost;
+  });
+
+  saveTournamentToDatabase(tournament).catch((error) => {
+    console.error(
+      "Tournament standings save error:",
+      error
+    );
   });
 }
 
@@ -1742,13 +2047,22 @@ function checkTournamentFinished(
       }
     : null;
 
-  tournament.finalResults = {
-    champion,
-    runnerUp,
-    thirdPlace,
-    standings: finalStandings,
-    finalMatch
-  };
+  
+tournament.finalResults = {
+  champion,
+  runnerUp,
+  thirdPlace,
+  standings: finalStandings,
+  finalMatch
+};
+
+saveTournamentToDatabase(tournament).catch((error) => {
+  console.error(
+    "Tournament final results save error:",
+    error
+  );
+});
+
 
   // Envoyer uniquement aux personnes de ce tournoi
   for (
@@ -1955,6 +2269,14 @@ function handleTournamentTurnTimeout(matchId) {
       }
     );
   }
+
+  saveTournamentToDatabase(tournament)
+  .catch((error) => {
+    console.error(
+      "Tournament timeout save error:",
+      error
+    );
+  });
 
   io.emit(
   "tournamentUpdated",
@@ -2727,6 +3049,14 @@ function handleTournamentDisconnect(
         }
       );
 
+      saveTournamentToDatabase(tournament)
+    .catch((error) => {
+        console.error(
+            "Tournament disconnect save error:",
+            error
+        );
+    });
+
       io.emit(
         "tournamentUpdated",
         tournament
@@ -2771,6 +3101,14 @@ function handleTournamentDisconnect(
     tournamentMatch,
     playerName
   );
+
+  saveTournamentToDatabase(tournament)
+    .catch((error) => {
+        console.error(
+            "Tournament reconnect save error:",
+            error
+        );
+    });
 
   return true;
 }
@@ -3197,10 +3535,19 @@ socket.on("getAvailableTournaments", () => {
   // ===============================
   // CREATE TOURNAMENT
   // ===============================
+ 
+socket.on(
+  "createTournament",
+  async ({ name, code, playerName }) => {
+    const identity = getTournamentIdentity(socket);
 
-  socket.on(
-    "createTournament",
-    ({ name, code, playerName }) => {
+if (!identity) {
+  socket.emit("tournamentError", {
+    message: "Unable to identify your device. Please reload the game."
+  });
+  return;
+}
+
       const cleanCode = String(code || "")
         .trim()
         .toUpperCase();
@@ -3253,7 +3600,33 @@ started: false,
         createdAt: Date.now()
       };
 
-      tournaments.set(cleanCode, tournament);
+      
+tournamentIdentities.set(cleanCode, {
+  organizer: identity,
+  players: {}
+});
+
+tournaments.set(cleanCode, tournament);
+
+
+try {
+  await saveTournamentToDatabase(tournament);
+} catch (error) {
+  tournaments.delete(cleanCode);
+tournamentIdentities.delete(cleanCode);
+
+
+  console.error(
+    "Tournament save error:", error
+  );
+
+  socket.emit("tournamentError", {
+    message: "Unable to save tournament. Please try again."
+  });
+
+  return;
+}
+
 
       socket.tournamentCode = cleanCode;
 socket.tournamentPlayerName = cleanPlayerName;
@@ -3285,9 +3658,11 @@ socket.tournamentChatRoom =
   // JOIN TOURNAMENT
   // ===============================
 
-  socket.on(
-    "joinTournament",
-    ({ code, playerName }) => {
+  
+socket.on(
+  "joinTournament",
+  async ({ code, playerName }) => {
+
       const cleanCode = String(code || "")
         .trim()
         .toUpperCase();
@@ -3310,11 +3685,20 @@ socket.tournamentChatRoom =
         return;
       }
 
-      // L’organisateur reste arbitre et ne joue pas.
-if (
-  socket.id === tournament.organizerSocketId ||
-  cleanPlayerName === tournament.organizer
-) {
+    const identity = getTournamentIdentity(socket);
+const identities = tournamentIdentities.get(cleanCode);
+
+if (!identity || !identities?.organizer) {
+  socket.emit("tournamentError", {
+    message: "Tournament identity unavailable."
+  });
+  return;
+}
+
+// Only the real organizer can reconnect as organizer.
+if (identities.organizer === identity) {
+  tournament.organizerSocketId = socket.id;
+
   socket.tournamentCode = cleanCode;
   socket.tournamentPlayerName =
     tournament.organizer;
@@ -3325,6 +3709,30 @@ if (
     role: "organizer"
   });
 
+  return;
+}
+const registeredPlayers = identities.players || {};
+
+const registeredName = Object.keys(registeredPlayers)
+  .find(name => registeredPlayers[name] === identity);
+
+if (registeredName && registeredName !== cleanPlayerName) {
+  socket.emit("tournamentError", {
+    message: `You are already registered as ${registeredName}.`
+  });
+  return;
+}
+
+if (
+  cleanPlayerName === tournament.organizer ||
+  (
+    tournament.players.includes(cleanPlayerName) &&
+    registeredPlayers[cleanPlayerName] !== identity
+  )
+) {
+  socket.emit("tournamentError", {
+    message: "This player name is already taken."
+  });
   return;
 }
 
@@ -3348,9 +3756,37 @@ if (
         return;
       }
 
-      if (!tournament.players.includes(cleanPlayerName)) {
-        tournament.players.push(cleanPlayerName);
-      }
+      
+if (!tournament.players.includes(cleanPlayerName)) {
+  tournament.players.push(cleanPlayerName);
+identities.players = registeredPlayers;
+Object.defineProperty(registeredPlayers, cleanPlayerName, {
+  value: identity,
+  enumerable: true,
+  configurable: true,
+  writable: true
+});
+
+
+  try {
+    await saveTournamentToDatabase(tournament);
+  } catch (error) {
+    tournament.players = tournament.players.filter(
+      (name) => name !== cleanPlayerName
+    );
+delete registeredPlayers[cleanPlayerName];
+    console.error(
+      "Tournament player save error:", error
+    );
+
+    socket.emit("tournamentError", {
+      message: "Unable to save registration. Please try again."
+    });
+
+    return;
+  }
+}
+
 
       socket.tournamentCode = cleanCode;
       socket.tournamentPlayerName = cleanPlayerName;
@@ -3401,9 +3837,10 @@ socket.tournamentChatRoom =
   // START TOURNAMENT
   // ===============================
 
-  socket.on(
-    "startTournament",
-    ({ code, playerName }) => {
+  
+socket.on(
+  "startTournament",
+  async ({ code, playerName }) => {
       const cleanCode = String(code || "")
         .trim()
         .toUpperCase();
@@ -3419,9 +3856,12 @@ socket.tournamentChatRoom =
         return;
       }
 
-      if (
-  tournament.organizer !== cleanPlayerName ||
-  tournament.organizerSocketId !== socket.id
+      const identity = getTournamentIdentity(socket);
+const identities = tournamentIdentities.get(cleanCode);
+
+if (
+  !identity ||
+  identities?.organizer !== identity
 ) {
   socket.emit("tournamentError", {
     message:
@@ -3452,9 +3892,29 @@ socket.tournamentChatRoom =
         tournament.code
       );
 
-      tournament.standings = generateTournamentStandings(
-        tournament.players
-      );
+      
+tournament.standings = generateTournamentStandings(
+  tournament.players
+);
+
+try {
+  await saveTournamentToDatabase(tournament);
+} catch (error) {
+  tournament.started = false;
+  tournament.locked = false;
+  tournament.matches = [];
+  tournament.standings = [];
+
+  console.error(
+    "Tournament start save error:", error
+  );
+
+  socket.emit("tournamentError", {
+    message: "Unable to start tournament. Please try again."
+  });
+
+  return;
+}
 
       io.emit("tournamentStarted", tournament);
       io.emit("tournamentUpdated", tournament);
@@ -3473,9 +3933,10 @@ socket.tournamentChatRoom =
 // CLOSE TOURNAMENT
 // ===============================
 
+
 socket.on(
   "closeTournament",
-  ({ code }) => {
+  async ({ code }) => {
     const cleanCode =
       String(code || "")
         .trim()
@@ -3513,15 +3974,13 @@ socket.on(
      * seul l’organisateur peut fermer
      * le tournoi.
      */
-    const socketPlayerName =
-      sanitizeName(
-        socket.tournamentPlayerName
-      );
+    const identity = getTournamentIdentity(socket);
+const identities = tournamentIdentities.get(cleanCode);
 
-    if (
-      tournament.organizer !==
-      socketPlayerName
-    ) {
+if (
+  !identity ||
+  identities?.organizer !== identity
+) {
       socket.emit(
         "tournamentError",
         {
@@ -3553,6 +4012,19 @@ socket.on(
      * Informer tous les utilisateurs
      * enregistrés dans ce tournoi.
      */
+
+try {
+  await deleteTournamentFromDatabase(cleanCode);
+} catch (error) {
+  console.error("Tournament delete error:", error);
+
+  socket.emit("tournamentError", {
+    message: "Unable to close tournament. Please try again."
+  });
+
+  return;
+}
+
     for (
       const connectedSocket
       of io.sockets.sockets.values()
@@ -3672,14 +4144,15 @@ connectedSocket.tournamentCode =
     }
 
     tournaments.delete(cleanCode);
+    tournamentIdentities.delete(cleanCode);
 
     broadcastMatches();
     broadcastPlayers();
 
     console.log(
-      `🏁 Tournament closed: ${cleanCode} ` +
-      `by ${socketPlayerName}`
-    );
+  `🏁 Tournament closed: ${cleanCode} ` +
+  `by ${tournament.organizer}`
+);
   }
 );
 
@@ -3730,6 +4203,22 @@ connectedSocket.tournamentCode =
         });
         return;
       }
+
+      const identity = getTournamentIdentity(socket);
+const identities = tournamentIdentities.get(cleanCode);
+
+if (
+  !identity ||
+  !identities?.players ||
+  !Object.hasOwn(identities.players, cleanPlayerName) ||
+  identities.players[cleanPlayerName] !== identity
+) {
+  socket.emit("tournamentError", {
+    message: "You are not authorized to play as this player."
+  });
+  return;
+}
+
 
       const isPlayer1 =
         tournamentMatch.player1 === cleanPlayerName;
@@ -3925,6 +4414,39 @@ connectedSocket.tournamentCode =
       tournamentMatch.player1
       ? player1SocketId
       : player2SocketId;
+        if (liveMatch.restoredFromDatabase) {
+    liveMatch.nextStarterId =
+      liveMatch.nextStarterName === liveMatch.blackName
+        ? liveMatch.blackId
+        : liveMatch.whiteId;
+
+    
+if (liveMatch.gameOver) {
+  liveMatch.board = Array(BOARD_CELLS).fill(null);
+
+  liveMatch.gameOver = false;
+  liveMatch.winnerName = null;
+  liveMatch.winningCells = [];
+  liveMatch.lastMove = null;
+
+  [liveMatch.blackId, liveMatch.whiteId] =
+    [liveMatch.whiteId, liveMatch.blackId];
+
+  [liveMatch.blackName, liveMatch.whiteName] =
+    [liveMatch.whiteName, liveMatch.blackName];
+
+  liveMatch.currentPlayer = "black";
+  liveMatch.nextStarterId = liveMatch.whiteId;
+
+  syncTournamentSeriesScore(
+    liveMatch,
+    tournamentMatch
+  );
+}
+
+liveMatch.restoredFromDatabase = false;
+
+  }
 }
 
       joinMatchRoom(player1SocketId, liveMatch.id);
@@ -3999,6 +4521,24 @@ const player2Color =
       io.emit("tournamentUpdated", tournament);
 
       emitMatchState(liveMatch);
+
+      if (
+  !liveMatch.gameOver &&
+  !liveMatch.turnTimer &&
+  io.sockets.sockets.has(liveMatch.blackId) &&
+  io.sockets.sockets.has(liveMatch.whiteId)
+) {
+  startTournamentTurnTimer(liveMatch);
+}
+
+saveTournamentToDatabase(tournament)
+  .catch((error) => {
+    console.error(
+      "Tournament match save error:",
+      error
+    );
+  });
+
 
       console.log(
         `✅ Tournament match started: ` +
@@ -4278,6 +4818,29 @@ socket.on("invitePlayer", ({ targetId }) => {
       return;
     }
 
+
+    // Prevent online matches during a tournament
+    const tournamentMatchActive = publicMatches.some(
+      (match) =>
+        match.isTournamentMatch &&
+        (
+          match.blackId === socket.id ||
+          match.whiteId === socket.id ||
+          match.blackId === fromId ||
+          match.whiteId === fromId
+        )
+    );
+
+    if (tournamentMatchActive) {
+      socket.emit(
+        "errorMessage",
+        "One of the players is currently in a tournament match."
+      );
+
+      pendingInvites.delete(socket.id);
+      return;
+    }
+
     removeAllMatchesForPlayer(socket.id);
     removeAllMatchesForPlayer(fromId);
 
@@ -4409,13 +4972,14 @@ socket.on(
      * Vérifier que ce socket est réellement
      * celui de l’organisateur.
      */
-    const isOrganizer =
-      tournament.organizerSocketId ===
-        socket.id &&
-      socket.tournamentCode ===
-        cleanCode &&
-      socket.tournamentPlayerName ===
-        tournament.organizer;
+    const identity = getTournamentIdentity(socket);
+const identities = tournamentIdentities.get(cleanCode);
+
+const isOrganizer =
+  !!identity &&
+  identities?.organizer === identity &&
+  socket.tournamentCode === cleanCode &&
+  socket.tournamentPlayerName === tournament.organizer;
 
     if (!isOrganizer) {
       socket.emit("tournamentError", {
@@ -4693,6 +5257,33 @@ emitMatchState(match);
       return;
     }
 
+
+    // Protect tournament matches while waiting for reconnection
+    if (match.isTournamentMatch) {
+      const tournament = tournaments.get(
+        match.tournamentCode
+      );
+
+      const tournamentMatch = tournament?.matches.find(
+        item => item.id === match.tournamentMatchId
+      );
+
+      if (
+        !tournamentMatch ||
+        tournamentMatch.status !== "playing" ||
+        !io.sockets.sockets.has(match.blackId) ||
+        !io.sockets.sockets.has(match.whiteId)
+      ) {
+        socket.emit(
+          "errorMessage",
+          "Waiting for your opponent to reconnect."
+        );
+        return;
+      }
+    }
+
+
+
     if (match.gameOver) {
       socket.emit("errorMessage", "Game is already over.");
       return;
@@ -4849,6 +5440,13 @@ io.to(match.id).emit(
         );
       }
 
+      saveTournamentToDatabase(tournament)
+  .catch((error) => {
+    console.error(
+      "Tournament result save error:",
+      error
+    );
+  });
       io.emit(
         "tournamentUpdated",
         tournament
@@ -5432,6 +6030,19 @@ if (
   !match.gameOver
 ) {
   startTournamentTurnTimer(match);
+  const activeTournament = tournaments.get(
+  match.tournamentCode
+);
+
+if (activeTournament) {
+  saveTournamentToDatabase(activeTournament)
+    .catch((error) => {
+      console.error(
+        "Tournament move save error:",
+        error
+      );
+    });
+}
 }
   });
 
@@ -5616,6 +6227,11 @@ if (
       return;
     }
 
+    if (match.isTournamentMatch) {
+  socket.emit("errorMessage", "Tournament games cannot be reset manually.");
+  return;
+}
+
     match.board = Array(BOARD_CELLS).fill(null);
     match.gameOver = false;
     match.winnerName = null;
@@ -5658,6 +6274,11 @@ if (
       socket.emit("errorMessage", "No active match to leave.");
       return;
     }
+
+    if (match.isTournamentMatch) {
+  socket.emit("errorMessage", "Tournament matches cannot be ended manually.");
+  return;
+}
 
     const black = onlinePlayers.get(match.blackId);
     const white = onlinePlayers.get(match.whiteId);
@@ -5894,8 +6515,23 @@ ${message}
 
 const PORT = process.env.PORT || 3002;
 
-server.listen(PORT, () => {
-  console.log(`Server running on http://localhost:${PORT}`);
-});
+
+async function startServer() {
+  try {
+    await initializeTournamentDatabase();
+    await loadTournamentsFromDatabase();
+
+    server.listen(PORT, () => {
+      console.log(`Server running on http://localhost:${PORT}`);
+    });
+
+  } catch (error) {
+    console.error("Server startup error:", error);
+    process.exit(1);
+  }
+}
+
+startServer();
+
 
 setInterval(logStats, 30000);
