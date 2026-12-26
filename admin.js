@@ -1,319 +1,498 @@
-// ===============================
-// GOMOKU ADMIN
-// ===============================
+
+'use strict';
+
+// ======================================
+// GOMOKU ADMIN CENTER
+// ======================================
 
 const socket = io();
 
-const adminLoginSection =
-  document.getElementById(
-    "adminLoginSection"
-  );
+const $ = id => document.getElementById(id);
 
-const adminControls =
-  document.getElementById(
-    "adminControls"
-  );
+const login = $('adminLoginBtn');
+const close = $('adminCloseTournamentBtn');
+const reset = $('adminResetChallengeBtn');
 
-const adminPasswordInput =
-  document.getElementById(
-    "adminPassword"
-  );
-
-const adminLoginBtn =
-  document.getElementById(
-    "adminLoginBtn"
-  );
-
-const tournamentCodeInput =
-  document.getElementById(
-    "adminTournamentCode"
-  );
-
-const closeTournamentBtn =
-  document.getElementById(
-    "adminCloseTournamentBtn"
-  );
-
-const resetChallengeBtn =
-  document.getElementById(
-    "adminResetChallengeBtn"
-  );
-
-const adminStatus =
-  document.getElementById(
-    "adminStatus"
-  );
+let authenticated = false;
+let pending = null;
+let timer = null;
 
 
-// ===============================
-// SOCKET CONNECTION
-// ===============================
+// ======================================
+// ADMIN STATUS
+// ======================================
 
-socket.on("connect", () => {
-  console.log(
-    "✅ Admin connected:",
-    socket.id
-  );
+function status(message) {
 
-  if (adminStatus) {
-    adminStatus.textContent =
-      "✅ Connected to server.";
-  }
-});
+  $('adminStatus').textContent = message;
 
-socket.on("disconnect", () => {
-  if (adminStatus) {
-    adminStatus.textContent =
-      "⚠️ Server disconnected.";
-  }
-});
-
-// ===============================
-// ADMIN LOGIN
-// ===============================
-
-if (adminLoginBtn) {
-  adminLoginBtn.addEventListener(
-    "click",
-    () => {
-
-      const password =
-        adminPasswordInput?.value || "";
-
-      if (!password) {
-        adminStatus.textContent =
-          "⚠️ Enter the admin password.";
-        return;
-      }
-
-      if (!socket.connected) {
-        adminStatus.textContent =
-          "⚠️ Server not connected.";
-        return;
-      }
-
-      adminLoginBtn.disabled = true;
-
-      adminStatus.textContent =
-        "⏳ Checking admin access...";
-
-      socket.emit(
-        "adminLogin",
-        {
-          password
-        }
-      );
-    }
-  );
 }
 
-socket.on(
-  "adminLoginSuccess",
+
+function clearPending() {
+
+  clearTimeout(timer);
+
+  timer = null;
+  pending = null;
+
+  login.disabled = false;
+  close.disabled = false;
+  reset.disabled = false;
+
+  close.textContent = 'Close Tournament';
+
+  reset.textContent = 'Reset Challenge Data';
+
+}
+
+
+// ======================================
+// ADMIN SECURITY
+// ======================================
+
+function lock(message) {
+
+  authenticated = false;
+
+  clearPending();
+
+  $('adminControls').hidden = true;
+
+  $('adminLoginSection').hidden = false;
+
+  $('adminPassword').value = '';
+
+  status(message);
+
+}
+
+
+function ready() {
+
+  if (!socket.connected || !authenticated) {
+
+    status('Administrator login required.');
+
+    return false;
+
+  }
+
+  if (pending) {
+
+    status('Please wait for the current request.');
+
+    return false;
+
+  }
+
+  return true;
+
+}
+
+
+// ======================================
+// SERVER REQUESTS
+// ======================================
+
+function request(kind, event, payload, message) {
+
+  pending = kind;
+
+  login.disabled = true;
+  close.disabled = true;
+  reset.disabled = true;
+
+  status(message);
+
+  timer = setTimeout(() => {
+
+    if (kind === 'login') {
+
+      lock('Login timed out. Reconnecting securely.');
+
+      socket.disconnect();
+
+      socket.connect();
+
+    } else {
+
+      clearPending();
+
+      status(
+        'No confirmation received. ' +
+        'Verify the server result before retrying.'
+      );
+
+    }
+
+  }, 15000);
+
+  if (payload === undefined) {
+
+    socket.emit(event);
+
+  } else {
+
+    socket.emit(event, payload);
+
+  }
+
+}
+
+
+// ======================================
+// SOCKET CONNECTION
+// ======================================
+
+socket.on('connect', () => {
+
+  lock('Connected. Administrator login required.');
+
+});
+
+
+socket.on('disconnect', () => {
+
+  lock('Disconnected. Log in again after reconnection.');
+
+});
+
+
+socket.on('connect_error', () => {
+
+  lock('Unable to connect to server.');
+
+});
+
+
+// ======================================
+// ADMIN LOGIN
+// ======================================
+
+login.addEventListener('click', () => {
+
+  if (pending) return;
+
+  if (!socket.connected) {
+
+    return status('Server not connected.');
+
+  }
+
+  const password = $('adminPassword').value;
+
+  if (!password) {
+
+    return status('Enter the admin password.');
+
+  }
+
+  request(
+    'login',
+    'adminLogin',
+    { password },
+    'Checking admin access…'
+  );
+
+  $('adminPassword').value = '';
+
+});
+
+
+$('adminPassword').addEventListener(
+  'keydown',
+  e => {
+
+    if (e.key === 'Enter') {
+
+      login.click();
+
+    }
+
+  }
+);
+
+
+socket.on('adminLoginSuccess', () => {
+
+  if (
+    pending !== 'login' ||
+    !socket.connected
+  ) return;
+
+  clearPending();
+
+  authenticated = true;
+
+  $('adminLoginSection').hidden = true;
+
+  $('adminControls').hidden = false;
+
+  showPanel('dashboard');
+
+  status('Admin access granted.');
+
+});
+
+
+// ======================================
+// ADMIN LOGOUT
+// ======================================
+
+$('adminLogoutBtn').addEventListener(
+  'click',
   () => {
 
-    if (adminLoginSection) {
-      adminLoginSection.style.display =
-        "none";
-    }
+    lock('Logged out.');
 
-    if (adminControls) {
-      adminControls.style.display =
-        "block";
-    }
+    socket.disconnect();
 
-    if (adminPasswordInput) {
-      adminPasswordInput.value = "";
-    }
+    socket.connect();
 
-    adminStatus.textContent =
-      "✅ Admin access granted.";
   }
 );
 
 
-// ===============================
-// CLOSE TOURNAMENT
-// ===============================
+// ======================================
+// CLOSE REGULAR TOURNAMENT
+// ======================================
 
-if (closeTournamentBtn) {
-  closeTournamentBtn.addEventListener(
-    "click",
-    () => {
+close.addEventListener('click', () => {
 
-      const code =
-        tournamentCodeInput?.value
-          .trim()
-          .toUpperCase() || "";
+  if (!ready()) return;
 
-      if (!code) {
-        adminStatus.textContent =
-          "⚠️ Enter a tournament code.";
-        return;
-      }
+  const code = $('adminTournamentCode')
+    .value
+    .trim()
+    .toUpperCase();
 
-      if (
-        !socket ||
-        !socket.connected
-      ) {
-        adminStatus.textContent =
-          "⚠️ Server not connected.";
-        return;
-      }
+  if (!code) {
 
-      const confirmed =
-        window.confirm(
-          `Close tournament ${code}?`
-        );
+    return status('Enter a tournament code.');
 
-      if (!confirmed) {
-        return;
-      }
+  }
 
-      closeTournamentBtn.disabled =
-        true;
-
-      closeTournamentBtn.textContent =
-        "Closing...";
-
-      adminStatus.textContent =
-        `⏳ Closing tournament ${code}...`;
-
-      socket.emit(
-        "adminCloseTournament",
-        {
-          code
-        }
-      );
-    }
+  const confirmed = window.confirm(
+    `Close tournament ${code}? ` +
+    'Active matches may be interrupted.'
   );
-}
+
+  if (!confirmed) return;
+
+  request(
+    'close',
+    'adminCloseTournament',
+    { code },
+    `Closing tournament ${code}…`
+  );
+
+});
 
 
-// ===============================
+// ======================================
 // RESET CHALLENGE DATA
-// ===============================
+// ======================================
 
-if (resetChallengeBtn) {
-  resetChallengeBtn.addEventListener(
-    "click",
-    () => {
+reset.addEventListener('click', () => {
 
-      if (
-        !socket ||
-        !socket.connected
-      ) {
-        adminStatus.textContent =
-          "⚠️ Server not connected.";
-        return;
-      }
+  if (!ready()) return;
 
-      const confirmed =
-        window.confirm(
-          "Reset all Challenge data?"
-        );
-
-      if (!confirmed) {
-        return;
-      }
-
-      resetChallengeBtn.disabled =
-        true;
-
-      resetChallengeBtn.textContent =
-        "Resetting...";
-
-      adminStatus.textContent =
-        "⏳ Resetting Challenge data...";
-
-      socket.emit(
-        "adminResetChallengeData"
-      );
-    }
+  const confirmation = window.prompt(
+    'This may erase all Ranked Challenge progress. ' +
+    'Type RESET to confirm.'
   );
+
+  if (confirmation !== 'RESET') return;
+
+  request(
+    'reset',
+    'adminResetChallengeData',
+    undefined,
+    'Resetting Challenge data…'
+  );
+
+});
+
+
+// ======================================
+// TOURNAMENT CLOSED RESPONSE
+// ======================================
+
+socket.on(
+  'adminTournamentClosed',
+  ({ code, message } = {}) => {
+
+    if (!authenticated) return;
+
+    if (pending === 'close') {
+
+      clearPending();
+
+    }
+
+    $('adminTournamentCode').value = '';
+
+    status(
+      message ||
+      `Tournament ${code || ''} closed.`
+    );
+
+  }
+);
+
+
+// ======================================
+// CHALLENGE RESET RESPONSE
+// ======================================
+
+socket.on(
+  'adminChallengeReset',
+  ({ message } = {}) => {
+
+    if (!authenticated) return;
+
+    if (pending === 'reset') {
+
+      clearPending();
+
+    }
+
+    status(
+      message ||
+      'Challenge data reset.'
+    );
+
+  }
+);
+
+
+// ======================================
+// ADMIN ERRORS
+// ======================================
+
+socket.on(
+  'adminError',
+  ({ message } = {}) => {
+
+    clearPending();
+
+    status(
+      message ||
+      'Admin error.'
+    );
+
+  }
+);
+
+
+// ======================================
+// ADMIN NAVIGATION
+// ======================================
+
+function showPanel(name) {
+
+  document
+    .querySelectorAll('[data-view]')
+    .forEach(el => {
+
+      el.hidden = el.dataset.view !== name;
+
+    });
+
+  document
+    .querySelectorAll('[data-panel]')
+    .forEach(el => {
+
+      el.classList.toggle(
+        'active',
+        el.dataset.panel === name
+      );
+
+    });
+
 }
 
 
-// ===============================
-// SERVER RESPONSES
-// ===============================
+document
+  .querySelectorAll('[data-panel]')
+  .forEach(el => {
 
-socket.on(
-  "adminTournamentClosed",
-  ({ code, message }) => {
+    el.addEventListener('click', () => {
 
-    if (adminStatus) {
-      adminStatus.textContent =
-        message ||
-        `✅ Tournament ${code} closed.`;
-    }
+      if (authenticated) {
 
-    if (closeTournamentBtn) {
-      closeTournamentBtn.disabled =
-        false;
+        showPanel(el.dataset.panel);
 
-      closeTournamentBtn.textContent =
-        "🏁 Close Tournament";
-    }
+      }
 
-    if (tournamentCodeInput) {
-      tournamentCodeInput.value = "";
-    }
+    });
+
+  });
+
+
+// ======================================
+// TOURNAMENT QUALIFICATION PREVIEW
+// ======================================
+
+function previewRules() {
+
+  $('pointsFields').hidden =
+    !$('requirePoints').checked;
+
+  const level =
+    $('qualificationLevel').value;
+
+  const requirements = [
+
+    level === '0'
+      ? 'No minimum level'
+      : `Level ${level} or higher`
+
+  ];
+
+  if ($('requirePoints').checked) {
+
+    requirements.push(
+      `${$('minimumPoints').value || '0'} minimum points`
+    );
+
   }
-);
 
+  if ($('manualApproval').checked) {
 
-socket.on(
-  "adminChallengeReset",
-  ({ message } = {}) => {
+    requirements.push(
+      'administrator approval'
+    );
 
-    if (adminStatus) {
-      adminStatus.textContent =
-        message ||
-        "✅ Challenge data reset.";
-    }
-
-    if (resetChallengeBtn) {
-      resetChallengeBtn.disabled =
-        false;
-
-      resetChallengeBtn.textContent =
-        "🔄 Reset Challenge Data";
-    }
   }
-);
 
+  $('qualificationPreview').textContent =
+    'Draft qualification: ' +
+    requirements.join(' + ') +
+    '.';
 
-// ===============================
-// ADMIN ERROR
-// ===============================
-
-socket.on(
-  "adminError",
-  ({ message } = {}) => {
-
-    if (adminLoginBtn) {
-  adminLoginBtn.disabled = false;
 }
 
-    if (adminStatus) {
-      adminStatus.textContent =
-        `❌ ${message || "Admin error."}`;
-    }
 
-    if (closeTournamentBtn) {
-      closeTournamentBtn.disabled =
-        false;
+[
+  'qualificationLevel',
+  'requirePoints',
+  'minimumPoints',
+  'manualApproval'
+].forEach(id => {
 
-      closeTournamentBtn.textContent =
-        "🏁 Close Tournament";
-    }
+  $(id).addEventListener(
+    'input',
+    previewRules
+  );
 
-    if (resetChallengeBtn) {
-      resetChallengeBtn.disabled =
-        false;
+});
 
-      resetChallengeBtn.textContent =
-        "🔄 Reset Challenge Data";
-    }
-  }
-);
+
+previewRules();
+
+
+// ======================================
+// END GOMOKU ADMIN CENTER
+// ======================================

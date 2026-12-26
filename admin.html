@@ -1,259 +1,752 @@
+
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
-  <meta charset="UTF-8" />
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gomoku Admin Center</title>
 
-  <meta
-    name="viewport"
-    content="width=device-width, initial-scale=1.0"
-  />
-
-  <title>Gomoku Admin</title>
-
-  <style>
-    * {
-      box-sizing: border-box;
-    }
-
-    body {
-      margin: 0;
-      padding: 20px;
-
-      font-family: Arial, sans-serif;
-
-      background: #f3f4f6;
-
-      min-height: 100vh;
-
-      display: flex;
-      justify-content: center;
-      align-items: center;
-    }
-
-    .admin-box {
-      width: 100%;
-      max-width: 430px;
-
-      background: white;
-
-      padding: 26px;
-
-      border-radius: 16px;
-
-      box-shadow:
-        0 10px 30px
-        rgba(0, 0, 0, 0.15);
-
-      text-align: center;
-    }
-
-    h1 {
-      margin-top: 0;
-      margin-bottom: 8px;
-
-      color: #111827;
-    }
-
-    .subtitle {
-      margin-top: 0;
-      margin-bottom: 25px;
-
-      color: #6b7280;
-    }
-
-    .admin-section {
-      margin-bottom: 25px;
-
-      padding: 18px;
-
-      border: 1px solid #e5e7eb;
-      border-radius: 12px;
-
-      background: #fafafa;
-    }
-
-    .admin-section h2 {
-      margin-top: 0;
-
-      font-size: 18px;
-
-      color: #111827;
-    }
-
-    input {
-      width: 100%;
-
-      padding: 12px;
-
-      margin-bottom: 12px;
-
-      font-size: 16px;
-
-      border: 1px solid #aaa;
-      border-radius: 8px;
-
-      outline: none;
-    }
-
-    input:focus {
-      border-color: #2563eb;
-    }
-
-    button {
-      width: 100%;
-
-      padding: 13px;
-
-      border: none;
-      border-radius: 9px;
-
-      font-size: 16px;
-      font-weight: bold;
-
-      cursor: pointer;
-    }
-
-    #adminCloseTournamentBtn {
-      background: #dc2626;
-      color: white;
-    }
-
-    #adminResetChallengeBtn {
-      background: #f59e0b;
-      color: white;
-    }
-
-    button:active {
-      transform: scale(0.98);
-    }
-
-    #adminStatus {
-      margin-top: 20px;
-
-      padding: 12px;
-
-      border-radius: 8px;
-
-      background: #eef2ff;
-
-      color: #1f2937;
-
-      font-size: 14px;
-    }
-
-    #adminLoginBtn {
-  background: #2563eb;
-  color: white;
+<style>
+* {
+  box-sizing: border-box;
 }
 
-    .warning {
-      margin-top: 10px;
+body {
+  margin: 0;
+  background: #f1f5f9;
+  color: #172033;
+  font: 15px Arial, sans-serif;
+}
 
-      font-size: 12px;
+header {
+  background: #101d32;
+  color: white;
+  padding: 24px 5%;
+}
 
-      color: #6b7280;
-    }
-  </style>
+header h1 {
+  margin: 0 0 8px;
+}
+
+header p {
+  margin: 0;
+  color: #b7c5da;
+}
+
+main {
+  max-width: 1400px;
+  margin: auto;
+  padding: 24px;
+}
+
+section, .panel {
+  background: white;
+  border: 1px solid #dce3ed;
+  border-radius: 12px;
+  padding: 22px;
+  margin-bottom: 18px;
+}
+
+#adminLoginSection {
+  max-width: 440px;
+  margin: 40px auto;
+}
+
+h2 {
+  margin-top: 0;
+}
+
+label {
+  display: block;
+  font-weight: bold;
+  margin: 12px 0 6px;
+}
+
+input, select, textarea {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #bcc8d8;
+  border-radius: 7px;
+  font: inherit;
+  background: white;
+}
+
+button {
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 7px;
+  background: #245ac5;
+  color: white;
+  font: inherit;
+  font-weight: bold;
+  cursor: pointer;
+  margin-top: 10px;
+}
+
+button:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+.danger {
+  background: #b91c1c;
+}
+
+.muted {
+  color: #52647b;
+  font-size: 14px;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: 245px minmax(0, 1fr);
+  gap: 20px;
+}
+
+nav {
+  background: #14243b;
+  padding: 14px;
+  border-radius: 12px;
+  align-self: start;
+}
+
+nav button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  color: #e0e9f5;
+  margin: 3px 0;
+}
+
+nav button.active {
+  background: #345b91;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.tile {
+  border: 1px solid #dce3ed;
+  padding: 18px;
+  border-radius: 10px;
+}
+
+.tile strong {
+  display: block;
+  margin-bottom: 8px;
+}
+
+#adminStatus {
+  padding: 14px;
+  background: #e0eafa;
+  border-radius: 8px;
+  margin-bottom: 18px;
+  overflow-wrap: anywhere;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.notice {
+  padding: 12px;
+  background: #fff4d6;
+  border-radius: 8px;
+  color: #694a10;
+  margin-bottom: 16px;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: normal;
+}
+
+.check input {
+  width: auto;
+}
+
+@media(max-width: 700px) {
+  main {
+    padding: 12px;
+  }
+
+  .layout, .grid {
+    grid-template-columns: 1fr;
+  }
+
+  nav {
+    display: flex;
+    overflow: auto;
+    gap: 6px;
+  }
+
+  nav button {
+    width: auto;
+    white-space: nowrap;
+  }
+
+  section {
+    padding: 16px;
+  }
+}
+</style>
 </head>
 
 <body>
 
-  <div class="admin-box">
+<header>
+  <h1>Gomoku Admin Center</h1>
+  <p>Official Championship &amp; System Administration</p>
+</header>
 
-  <h1>🛡️ Gomoku Admin</h1>
+<main>
 
-<p class="subtitle">
-  Administrative Control Room
-</p>
+<div id="adminStatus" role="status" aria-live="polite">
+  Admin login required.
+</div>
 
-<!-- ========================= -->
 <!-- ADMIN LOGIN -->
-<!-- ========================= -->
 
-<div
-  id="adminLoginSection"
-  class="admin-section"
->
-  <h2>🔐 Admin Login</h2>
+<section id="adminLoginSection">
+
+  <h2>Administrator login</h2>
+
+  <label for="adminPassword">Password</label>
 
   <input
     id="adminPassword"
     type="password"
-    placeholder="Admin password"
     autocomplete="current-password"
-  />
+  >
+
+  <button id="adminLoginBtn" type="button">
+    Login
+  </button>
+
+</section>
+
+<!-- ADMIN CONTROLS -->
+
+<div id="adminControls" hidden>
+
+<div class="layout">
+
+<!-- NAVIGATION -->
+
+<nav aria-label="Administration">
+
+  <button data-panel="dashboard" class="active">
+    Dashboard
+  </button>
+
+  <button data-panel="regular">
+    Regular Tournaments
+  </button>
+
+  <button data-panel="official">
+    Official Championships
+  </button>
+
+  <button data-panel="rules">
+    Tournament Rules
+  </button>
+
+  <button data-panel="players">
+    Manage Players
+  </button>
+
+  <button data-panel="schedule">
+    Match Schedule
+  </button>
+
+  <button data-panel="codes">
+    Access Codes
+  </button>
+
+  <button data-panel="notifications">
+    Notifications
+  </button>
+
+  <button data-panel="countries">
+    Eligible Countries
+  </button>
+
+  <button data-panel="payments">
+    Payments &amp; Rewards
+  </button>
+
+  <button data-panel="history">
+    Tournament History
+  </button>
+
+  <button data-panel="system">
+    System Administration
+  </button>
+
+  <button id="adminLogoutBtn">
+    Log out
+  </button>
+
+</nav>
+
+<div>
+
+<!-- DASHBOARD -->
+
+<section data-view="dashboard">
+
+  <h2>Dashboard</h2>
+
+  <p class="muted">
+    Administrative overview
+  </p>
+
+  <div class="grid">
+
+    <div class="tile">
+      <strong>Regular tournaments</strong>
+      Existing management tools
+    </div>
+
+    <div class="tile">
+      <strong>Official championships</strong>
+      Server integration pending
+    </div>
+
+    <div class="tile">
+      <strong>Ranked Challenge</strong>
+      Existing reset tool
+    </div>
+
+    <div class="tile">
+      <strong>Payments</strong>
+      Disabled
+    </div>
+
+  </div>
+
+</section>
+
+<!-- REGULAR TOURNAMENTS -->
+
+<section data-view="regular" hidden>
+
+  <h2>Regular Tournaments</h2>
+
+  <div class="notice">
+    Automatic tournament listing requires
+    server integration. The existing
+    close-by-code command is retained;
+    its server implementation still
+    needs verification.
+  </div>
+
+  <label for="adminTournamentCode">
+    Tournament code
+  </label>
+
+  <input
+    id="adminTournamentCode"
+    maxlength="20"
+    autocomplete="off"
+  >
 
   <button
-    id="adminLoginBtn"
-    type="button"
+    id="adminCloseTournamentBtn"
+    class="danger"
   >
-    🔓 Login
+    Close Tournament
   </button>
-</div>
 
+  <div id="regularTournamentList" class="muted">
+    Live list not connected.
+  </div>
 
-<!-- ========================= -->
-<!-- ADMIN CONTROLS -->
-<!-- Cachés tant que non connecté -->
-<!-- ========================= -->
+</section>
 
-<div
-  id="adminControls"
-  style="display:none;"
->
+<!-- OFFICIAL CHAMPIONSHIPS -->
 
-  <div class="admin-section">
+<section data-view="official" hidden>
 
-    <h2>🏆 Tournament</h2>
+  <h2>Official Championships</h2>
+
+  <div class="notice">
+    Configuration preview only.
+    Nothing is saved or published.
+  </div>
+
+  <label for="officialName">
+    Championship name
+  </label>
+
+  <input id="officialName" maxlength="100">
+
+  <div class="grid">
+
+    <div>
+      <label for="officialCapacity">
+        Maximum participants
+      </label>
+
+      <input
+        id="officialCapacity"
+        type="number"
+        min="2"
+        value="60"
+      >
+    </div>
+
+    <div>
+      <label for="officialStart">
+        Start date and time (local)
+      </label>
+
+      <input
+        id="officialStart"
+        type="datetime-local"
+      >
+    </div>
+
+  </div>
+
+  <label for="officialFormat">
+    Format
+  </label>
+
+  <select id="officialFormat">
+
+    <option>Group stage + knockout</option>
+
+    <option>Single elimination</option>
+
+    <option>Double elimination</option>
+
+    <option>Round robin</option>
+
+    <option>Manual scheduling</option>
+
+  </select>
+
+  <button disabled>
+    Create Championship — not connected
+  </button>
+
+</section>
+
+<!-- TOURNAMENT RULES -->
+
+<section data-view="rules" hidden>
+
+  <h2>Tournament Rules</h2>
+
+  <div class="notice">
+    Draft settings for a future
+    championship. Not saved.
+  </div>
+
+  <label for="qualificationLevel">
+    Minimum Ranked Challenge level
+  </label>
+
+  <select id="qualificationLevel">
+
+    <option value="0">
+      No level requirement
+    </option>
+
+    <option value="1">Level 1</option>
+
+    <option value="2">Level 2</option>
+
+    <option value="3">Level 3</option>
+
+    <option value="4">Level 4</option>
+
+    <option value="5">Level 5</option>
+
+  </select>
+
+  <label class="check">
 
     <input
-      id="adminTournamentCode"
-      type="text"
-      placeholder="Enter tournament code"
-      maxlength="20"
-      autocomplete="off"
-    />
-
-    <button
-      id="adminCloseTournamentBtn"
-      type="button"
+      id="requirePoints"
+      type="checkbox"
     >
-      🏁 Close Tournament
-    </button>
+
+    Require minimum ranking points
+
+  </label>
+
+  <div id="pointsFields" hidden>
+
+    <label for="minimumPoints">
+      Minimum points
+    </label>
+
+    <input
+      id="minimumPoints"
+      type="number"
+      min="0"
+      value="100"
+    >
 
   </div>
 
+  <label class="check">
 
-  <div class="admin-section">
-
-    <h2>🔥 Challenge Data</h2>
-
-    <button
-      id="adminResetChallengeBtn"
-      type="button"
+    <input
+      id="manualApproval"
+      type="checkbox"
     >
-      🔄 Reset Challenge Data
-    </button>
+
+    Require administrator approval
+
+  </label>
+
+  <label class="check">
+
+    <input
+      id="autoCode"
+      type="checkbox"
+      checked
+    >
+
+    Generate personal qualification codes
+
+  </label>
+
+  <label class="check">
+
+    <input
+      id="autoNotify"
+      type="checkbox"
+      checked
+    >
+
+    Notify qualified players
+
+  </label>
+
+  <div class="grid">
+
+    <div>
+
+      <label for="seriesWins">
+        Wins required per series
+      </label>
+
+      <input
+        id="seriesWins"
+        type="number"
+        min="1"
+        value="4"
+      >
+
+    </div>
+
+    <div>
+
+      <label for="turnSeconds">
+        Seconds per turn
+      </label>
+
+      <input
+        id="turnSeconds"
+        type="number"
+        min="1"
+        value="120"
+      >
+
+    </div>
+
+    <div>
+
+      <label for="absenceMinutes">
+        Absence grace period (minutes)
+      </label>
+
+      <input
+        id="absenceMinutes"
+        type="number"
+        min="0"
+        value="10"
+      >
+
+    </div>
 
   </div>
 
+  <label for="customRules">
+    Additional rules
+  </label>
+
+  <textarea
+    id="customRules"
+    rows="6"
+  ></textarea>
+
+  <p
+    id="qualificationPreview"
+    class="muted"
+  ></p>
+
+  <button disabled>
+    Save Rules — not connected
+  </button>
+
+</section>
+
+<!-- MANAGE PLAYERS -->
+
+<section data-view="players" hidden>
+
+  <h2>Manage Players</h2>
+
+  <p>
+    Participant list, approval,
+    exclusion and disqualification.
+  </p>
+
+  <div class="notice">
+    Server integration pending.
+  </div>
+
+</section>
+
+<!-- MATCH SCHEDULE -->
+
+<section data-view="schedule" hidden>
+
+  <h2>Match Schedule</h2>
+
+  <p>
+    Schedule matches, reschedule
+    and manage forfeits.
+  </p>
+
+  <div class="notice">
+    Server integration pending.
+  </div>
+
+</section>
+
+<!-- ACCESS CODES -->
+
+<section data-view="codes" hidden>
+
+  <h2>Access Codes</h2>
+
+  <p>
+    Personal qualification codes,
+    issuance and revocation.
+  </p>
+
+  <div class="notice">
+    Server integration pending.
+  </div>
+
+</section>
+
+<!-- NOTIFICATIONS -->
+
+<section data-view="notifications" hidden>
+
+  <h2>Notifications</h2>
+
+  <p>
+    Qualification announcements
+    and match reminders.
+  </p>
+
+  <div class="notice">
+    Server integration pending.
+  </div>
+
+</section>
+
+<!-- COUNTRIES -->
+
+<section data-view="countries" hidden>
+
+  <h2>Eligible Countries</h2>
+
+  <p>
+    Country eligibility will be
+    configurable per championship.
+  </p>
+
+  <div class="notice">
+    Server integration pending.
+  </div>
+
+</section>
+
+<!-- PAYMENTS -->
+
+<section data-view="payments" hidden>
+
+  <h2>Payments &amp; Rewards</h2>
+
+  <div class="notice">
+    Disabled until legal, platform
+    and payment-provider approval.
+  </div>
+
+</section>
+
+<!-- HISTORY -->
+
+<section data-view="history" hidden>
+
+  <h2>Tournament History</h2>
+
+  <p>
+    Archived championships,
+    original rules and results.
+  </p>
+
+  <div class="notice">
+    Server integration pending.
+  </div>
+
+</section>
+
+<!-- SYSTEM ADMINISTRATION -->
+
+<section data-view="system" hidden>
+
+  <h2>System Administration</h2>
+
+  <div class="notice">
+    Danger zone: resetting Challenge
+    data may permanently erase
+    player progress.
+  </div>
+
+  <button
+    id="adminResetChallengeBtn"
+    class="danger"
+  >
+    Reset Challenge Data
+  </button>
+
+</section>
+
+</div>
+</div>
 </div>
 
+</main>
 
-<div id="adminStatus">
-  🔒 Admin login required.
-</div>
+<script src="/socket.io/socket.io.js"></script>
 
-</div>
-
-
-  <!-- Socket.IO -->
-  <script src="/socket.io/socket.io.js"></script>
-
-  <!-- Admin JavaScript -->
-  <script src="/admin.js"></script>
+<script src="/admin.js?v=20261226-1"></script>
 
 </body>
-
 </html>
