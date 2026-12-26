@@ -3,12 +3,16 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Gomoku Admin Center</title>
 
 <style>
 * {
   box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
 }
 
 body {
@@ -30,169 +34,220 @@ header h1 {
 
 header p {
   margin: 0;
-  color: #b7c5da;
+  color: #cbd5e1;
 }
 
 main {
-  max-width: 1400px;
-  margin: auto;
-  padding: 24px;
+  width: 94%;
+  max-width: 1200px;
+  margin: 20px auto;
 }
 
-section, .panel {
+#adminStatus {
+  padding: 15px;
+  background: #e0eaff;
+  border-radius: 10px;
+  margin-bottom: 20px;
+  overflow-wrap: anywhere;
+}
+
+.panel {
   background: white;
-  border: 1px solid #dce3ed;
-  border-radius: 12px;
+  border: 1px solid #dbe2ea;
+  border-radius: 14px;
   padding: 22px;
-  margin-bottom: 18px;
+  margin-bottom: 20px;
+  min-width: 0;
+}
+
+.panel h2 {
+  margin-top: 0;
+  font-size: 23px;
 }
 
 #adminLoginSection {
-  max-width: 440px;
-  margin: 40px auto;
-}
-
-h2 {
-  margin-top: 0;
+  max-width: 450px;
+  margin: 30px auto;
 }
 
 label {
   display: block;
   font-weight: bold;
-  margin: 12px 0 6px;
+  margin: 16px 0 8px;
 }
 
-input, select, textarea {
+input,
+select,
+textarea {
+  display: block;
   width: 100%;
-  padding: 12px;
-  border: 1px solid #bcc8d8;
-  border-radius: 7px;
-  font: inherit;
+  min-width: 0;
+  max-width: 100%;
+  padding: 13px;
+  font-size: 16px;
+  border: 1px solid #b8c4d4;
+  border-radius: 8px;
   background: white;
+  color: #172033;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  outline: 2px solid #93b4ff;
+  border-color: #2563eb;
+}
+
+textarea {
+  min-height: 130px;
+  resize: vertical;
 }
 
 button {
-  padding: 12px 16px;
-  border: 0;
-  border-radius: 7px;
-  background: #245ac5;
-  color: white;
-  font: inherit;
+  padding: 13px 18px;
+  border: none;
+  border-radius: 8px;
+  font-size: 15px;
   font-weight: bold;
+  background: #2563eb;
+  color: white;
   cursor: pointer;
-  margin-top: 10px;
 }
 
 button:disabled {
-  opacity: .5;
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
+.action {
+  margin-top: 18px;
+}
+
 .danger {
-  background: #b91c1c;
+  background: #dc2626;
 }
 
-.muted {
-  color: #52647b;
-  font-size: 14px;
+.warning-button {
+  background: #d97706;
 }
 
-.layout {
-  display: grid;
-  grid-template-columns: 245px minmax(0, 1fr);
-  gap: 20px;
-}
-
-nav {
-  background: #14243b;
-  padding: 14px;
+.navigation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px;
+  background: #172338;
   border-radius: 12px;
-  align-self: start;
+  margin-bottom: 22px;
 }
 
-nav button {
-  display: block;
-  width: 100%;
-  text-align: left;
+.navigation button {
   background: transparent;
-  color: #e0e9f5;
-  margin: 3px 0;
+  color: #e2e8f0;
 }
 
-nav button.active {
-  background: #345b91;
+.navigation button.active {
+  background: #365789;
+  color: white;
+}
+
+.notice {
+  padding: 14px;
+  background: #fef3c7;
+  color: #79551b;
+  border-radius: 9px;
+  line-height: 1.5;
+  margin-bottom: 18px;
+}
+
+.info {
+  padding: 14px;
+  background: #eff6ff;
+  border-radius: 9px;
+  line-height: 1.5;
+  margin-top: 18px;
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 20px 0;
+  font-weight: normal;
+}
+
+.checkbox-row input {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  accent-color: #2563eb;
 }
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(
+    auto-fit, minmax(190px, 1fr)
+  );
   gap: 14px;
 }
 
-.tile {
-  border: 1px solid #dce3ed;
+.stat {
   padding: 18px;
+  background: #f1f5f9;
   border-radius: 10px;
+  line-height: 1.6;
 }
 
-.tile strong {
+.stat strong {
   display: block;
-  margin-bottom: 8px;
+  font-size: 17px;
 }
 
-#adminStatus {
+.muted {
+  color: #64748b;
+  line-height: 1.6;
+}
+
+#officialList p {
+  background: #f1f5f9;
   padding: 14px;
-  background: #e0eafa;
   border-radius: 8px;
-  margin-bottom: 18px;
   overflow-wrap: anywhere;
 }
 
-[hidden] {
-  display: none !important;
+#adminLogoutBtn {
+  background: #475569;
 }
 
-.notice {
-  padding: 12px;
-  background: #fff4d6;
-  border-radius: 8px;
-  color: #694a10;
-  margin-bottom: 16px;
-}
+@media (max-width: 600px) {
+  header {
+    padding: 20px 4%;
+  }
 
-.check {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: normal;
-}
+  header h1 {
+    font-size: 24px;
+  }
 
-.check input {
-  width: auto;
-}
-
-@media(max-width: 700px) {
   main {
-    padding: 12px;
+    width: 94%;
   }
 
-  .layout, .grid {
-    grid-template-columns: 1fr;
+  .panel {
+    padding: 17px;
   }
 
-  nav {
-    display: flex;
-    overflow: auto;
-    gap: 6px;
+  .navigation {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
   }
 
-  nav button {
-    width: auto;
-    white-space: nowrap;
+  .navigation button {
+    font-size: 13px;
+    padding: 12px 6px;
   }
 
-  section {
-    padding: 16px;
+  .action {
+    width: 100%;
   }
 }
 </style>
@@ -207,13 +262,13 @@ nav button.active {
 
 <main>
 
-<div id="adminStatus" role="status" aria-live="polite">
+<div id="adminStatus" role="status">
   Admin login required.
 </div>
 
 <!-- ADMIN LOGIN -->
 
-<section id="adminLoginSection">
+<section id="adminLoginSection" class="panel">
 
   <h2>Administrator login</h2>
 
@@ -223,9 +278,14 @@ nav button.active {
     id="adminPassword"
     type="password"
     autocomplete="current-password"
+    placeholder="Enter admin password"
   >
 
-  <button id="adminLoginBtn" type="button">
+  <button
+    id="adminLoginBtn"
+    class="action"
+    type="button"
+  >
     Login
   </button>
 
@@ -235,11 +295,7 @@ nav button.active {
 
 <div id="adminControls" hidden>
 
-<div class="layout">
-
-<!-- NAVIGATION -->
-
-<nav aria-label="Administration">
+<nav class="navigation">
 
   <button data-panel="dashboard" class="active">
     Dashboard
@@ -295,11 +351,9 @@ nav button.active {
 
 </nav>
 
-<div>
-
 <!-- DASHBOARD -->
 
-<section data-view="dashboard">
+<section class="panel" data-view="dashboard">
 
   <h2>Dashboard</h2>
 
@@ -309,22 +363,22 @@ nav button.active {
 
   <div class="grid">
 
-    <div class="tile">
+    <div class="stat">
       <strong>Regular tournaments</strong>
       Existing management tools
     </div>
 
-    <div class="tile">
+    <div class="stat">
       <strong>Official championships</strong>
-      Server integration pending
+      Championship draft management
     </div>
 
-    <div class="tile">
+    <div class="stat">
       <strong>Ranked Challenge</strong>
-      Existing reset tool
+      Existing administration tools
     </div>
 
-    <div class="tile">
+    <div class="stat">
       <strong>Payments</strong>
       Disabled
     </div>
@@ -335,17 +389,17 @@ nav button.active {
 
 <!-- REGULAR TOURNAMENTS -->
 
-<section data-view="regular" hidden>
+<section
+  class="panel"
+  data-view="regular"
+  hidden
+>
 
   <h2>Regular Tournaments</h2>
 
-  <div class="notice">
-    Automatic tournament listing requires
-    server integration. The existing
-    close-by-code command is retained;
-    its server implementation still
-    needs verification.
-  </div>
+  <p class="muted">
+    Manage existing regular tournaments.
+  </p>
 
   <label for="adminTournamentCode">
     Tournament code
@@ -353,67 +407,77 @@ nav button.active {
 
   <input
     id="adminTournamentCode"
+    type="text"
     maxlength="20"
     autocomplete="off"
+    placeholder="Enter tournament code"
   >
 
   <button
     id="adminCloseTournamentBtn"
-    class="danger"
+    class="action danger"
+    type="button"
   >
     Close Tournament
   </button>
 
-  <div id="regularTournamentList" class="muted">
-    Live list not connected.
+  <div class="info">
+    Automatic tournament listing is not connected yet.
   </div>
 
 </section>
 
 <!-- OFFICIAL CHAMPIONSHIPS -->
 
-<section data-view="official" hidden>
+<section
+  class="panel"
+  data-view="official"
+  hidden
+>
 
   <h2>Official Championships</h2>
 
   <div class="notice">
-    Configuration preview only.
-    Nothing is saved or published.
+    Create a private championship draft.
+    Player registration is not enabled yet.
   </div>
 
   <label for="officialName">
     Championship name
   </label>
 
-  <input id="officialName" maxlength="100">
+  <input
+    id="officialName"
+    type="text"
+    maxlength="100"
+    placeholder="Example: Gomoku World Championship"
+  >
 
-  <div class="grid">
+  <label for="officialCapacity">
+    Maximum participants
+  </label>
 
-    <div>
-      <label for="officialCapacity">
-        Maximum participants
-      </label>
+  <input
+    id="officialCapacity"
+    type="number"
+    min="2"
+    max="2147483647"
+    step="1"
+    value="60"
+  >
 
-      <input
-        id="officialCapacity"
-        type="number"
-        min="2"
-        value="60"
-      >
-    </div>
+  <p class="muted">
+    Choose the participant limit for this championship.
+  </p>
 
-    <div>
-      <label for="officialStart">
-        Start date and time (local)
-      </label>
+  <label for="officialStart">
+    Start date and time (local)
+  </label>
 
-      <input
-        id="officialStart"
-        type="datetime-local"
-      >
-    </div>
-
-  </div>
+  <input
+    id="officialStart"
+    type="datetime-local"
+  >
 
   <label for="officialFormat">
     Format
@@ -421,34 +485,76 @@ nav button.active {
 
   <select id="officialFormat">
 
-    <option>Group stage + knockout</option>
+    <option value="Group stage + knockout">
+      Group stage + knockout
+    </option>
 
-    <option>Single elimination</option>
+    <option value="Single elimination">
+      Single elimination
+    </option>
 
-    <option>Double elimination</option>
+    <option value="Double elimination">
+      Double elimination
+    </option>
 
-    <option>Round robin</option>
+    <option value="Round robin">
+      Round robin
+    </option>
 
-    <option>Manual scheduling</option>
+    <option value="Manual scheduling">
+      Manual scheduling
+    </option>
 
   </select>
 
-  <button disabled>
-    Create Championship — not connected
+  <button
+    class="action"
+    data-panel="rules"
+    type="button"
+  >
+    Configure Tournament Rules
   </button>
+
+  <button
+    id="createOfficial"
+    class="action"
+    type="button"
+  >
+    Save Championship Draft
+  </button>
+
+  <h3>Saved Championships</h3>
+
+  <div id="officialList">
+    No championship list loaded.
+  </div>
 
 </section>
 
 <!-- TOURNAMENT RULES -->
 
-<section data-view="rules" hidden>
+<section
+  class="panel"
+  data-view="rules"
+  hidden
+>
 
   <h2>Tournament Rules</h2>
 
   <div class="notice">
-    Draft settings for a future
-    championship. Not saved.
+    Rules are saved with each new championship draft.
   </div>
+
+  <label class="checkbox-row">
+
+    <input
+      id="requireLevel"
+      type="checkbox"
+    >
+
+    Require minimum ranking level
+
+  </label>
 
   <label for="qualificationLevel">
     Minimum Ranked Challenge level
@@ -461,18 +567,14 @@ nav button.active {
     </option>
 
     <option value="1">Level 1</option>
-
     <option value="2">Level 2</option>
-
     <option value="3">Level 3</option>
-
     <option value="4">Level 4</option>
-
     <option value="5">Level 5</option>
 
   </select>
 
-  <label class="check">
+  <label class="checkbox-row">
 
     <input
       id="requirePoints"
@@ -493,12 +595,14 @@ nav button.active {
       id="minimumPoints"
       type="number"
       min="0"
+      max="100000000"
+      step="1"
       value="100"
     >
 
   </div>
 
-  <label class="check">
+  <label class="checkbox-row">
 
     <input
       id="manualApproval"
@@ -509,78 +613,66 @@ nav button.active {
 
   </label>
 
-  <label class="check">
+  <label class="checkbox-row">
 
     <input
       id="autoCode"
       type="checkbox"
-      checked
     >
 
     Generate personal qualification codes
 
   </label>
 
-  <label class="check">
+  <label class="checkbox-row">
 
     <input
       id="autoNotify"
       type="checkbox"
-      checked
     >
 
     Notify qualified players
 
   </label>
 
-  <div class="grid">
+  <label for="seriesWins">
+    Wins required per series
+  </label>
 
-    <div>
+  <input
+    id="seriesWins"
+    type="number"
+    min="1"
+    max="100"
+    step="1"
+    value="4"
+  >
 
-      <label for="seriesWins">
-        Wins required per series
-      </label>
+  <label for="turnSeconds">
+    Seconds per turn
+  </label>
 
-      <input
-        id="seriesWins"
-        type="number"
-        min="1"
-        value="4"
-      >
+  <input
+    id="turnSeconds"
+    type="number"
+    min="1"
+    max="86400"
+    step="1"
+    value="120"
+  >
 
-    </div>
+  <label for="absenceMinutes">
+    Absence grace period (minutes)
+  </label>
 
-    <div>
-
-      <label for="turnSeconds">
-        Seconds per turn
-      </label>
-
-      <input
-        id="turnSeconds"
-        type="number"
-        min="1"
-        value="120"
-      >
-
-    </div>
-
-    <div>
-
-      <label for="absenceMinutes">
-        Absence grace period (minutes)
-      </label>
-
-      <input
-        id="absenceMinutes"
-        type="number"
-        min="0"
-        value="10"
-      >
-
-    </div>
-
-  </div>
+  <input
+    id="absenceMinutes"
+    type="number"
+    min="0"
+    max="10080"
+    step="1"
+    value="10"
+  >
 
   <label for="customRules">
     Additional rules
@@ -588,29 +680,45 @@ nav button.active {
 
   <textarea
     id="customRules"
-    rows="6"
+    maxlength="10000"
+    placeholder="Enter additional championship rules..."
   ></textarea>
 
-  <p
+  <div
     id="qualificationPreview"
-    class="muted"
-  ></p>
+    class="info"
+  >
+    Draft qualification: No minimum level.
+  </div>
 
-  <button disabled>
-    Save Rules — not connected
+  <p class="muted">
+    Rules will be saved when you create a
+    championship draft.
+  </p>
+
+  <button
+    class="action"
+    data-panel="official"
+    type="button"
+  >
+    Return to Championship
   </button>
 
 </section>
 
 <!-- MANAGE PLAYERS -->
 
-<section data-view="players" hidden>
+<section
+  class="panel"
+  data-view="players"
+  hidden
+>
 
   <h2>Manage Players</h2>
 
   <p>
-    Participant list, approval,
-    exclusion and disqualification.
+    Participant list, approval, exclusion
+    and disqualification.
   </p>
 
   <div class="notice">
@@ -621,12 +729,16 @@ nav button.active {
 
 <!-- MATCH SCHEDULE -->
 
-<section data-view="schedule" hidden>
+<section
+  class="panel"
+  data-view="schedule"
+  hidden
+>
 
   <h2>Match Schedule</h2>
 
   <p>
-    Schedule matches, reschedule
+    Schedule matches, reschedule matches
     and manage forfeits.
   </p>
 
@@ -638,7 +750,11 @@ nav button.active {
 
 <!-- ACCESS CODES -->
 
-<section data-view="codes" hidden>
+<section
+  class="panel"
+  data-view="codes"
+  hidden
+>
 
   <h2>Access Codes</h2>
 
@@ -655,13 +771,17 @@ nav button.active {
 
 <!-- NOTIFICATIONS -->
 
-<section data-view="notifications" hidden>
+<section
+  class="panel"
+  data-view="notifications"
+  hidden
+>
 
   <h2>Notifications</h2>
 
   <p>
-    Qualification announcements
-    and match reminders.
+    Qualification announcements,
+    championship updates and match reminders.
   </p>
 
   <div class="notice">
@@ -670,15 +790,19 @@ nav button.active {
 
 </section>
 
-<!-- COUNTRIES -->
+<!-- ELIGIBLE COUNTRIES -->
 
-<section data-view="countries" hidden>
+<section
+  class="panel"
+  data-view="countries"
+  hidden
+>
 
   <h2>Eligible Countries</h2>
 
   <p>
-    Country eligibility will be
-    configurable per championship.
+    Country eligibility will be configurable
+    for each championship.
   </p>
 
   <div class="notice">
@@ -687,9 +811,13 @@ nav button.active {
 
 </section>
 
-<!-- PAYMENTS -->
+<!-- PAYMENTS AND REWARDS -->
 
-<section data-view="payments" hidden>
+<section
+  class="panel"
+  data-view="payments"
+  hidden
+>
 
   <h2>Payments &amp; Rewards</h2>
 
@@ -700,15 +828,19 @@ nav button.active {
 
 </section>
 
-<!-- HISTORY -->
+<!-- TOURNAMENT HISTORY -->
 
-<section data-view="history" hidden>
+<section
+  class="panel"
+  data-view="history"
+  hidden
+>
 
   <h2>Tournament History</h2>
 
   <p>
-    Archived championships,
-    original rules and results.
+    Archived championships, original rules
+    and results.
   </p>
 
   <div class="notice">
@@ -719,19 +851,23 @@ nav button.active {
 
 <!-- SYSTEM ADMINISTRATION -->
 
-<section data-view="system" hidden>
+<section
+  class="panel"
+  data-view="system"
+  hidden
+>
 
   <h2>System Administration</h2>
 
   <div class="notice">
-    Danger zone: resetting Challenge
-    data may permanently erase
-    player progress.
+    Danger zone: resetting Challenge data
+    may permanently erase player progress.
   </div>
 
   <button
     id="adminResetChallengeBtn"
-    class="danger"
+    class="action warning-button"
+    type="button"
   >
     Reset Challenge Data
   </button>
@@ -739,14 +875,16 @@ nav button.active {
 </section>
 
 </div>
-</div>
-</div>
 
 </main>
 
+<!-- SOCKET.IO -->
+
 <script src="/socket.io/socket.io.js"></script>
 
-<script src="/admin.js?v=20261226-1"></script>
+<!-- ADMIN JAVASCRIPT -->
+
+<script src="/admin.js"></script>
 
 </body>
 </html>

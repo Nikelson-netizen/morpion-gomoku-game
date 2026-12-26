@@ -3139,6 +3139,7 @@ function handleTournamentDisconnect(
 ========================= */
 
 io.on("connection", (socket) => {
+  officialAdmin.register(socket);
   stats.totalConnections++;
 
   const today = getToday();
@@ -3972,9 +3973,9 @@ try {
 // ===============================
 
 
-socket.on(
-  "closeTournament",
-  async ({ code }) => {
+async function closeTournamentRequest({ code } = {}, admin = false) {
+    const errorEvent = admin ? "adminError" : "tournamentError";
+    if (admin && !socket.isAdmin) return socket.emit(errorEvent, {message: "Admin access required."});
     const cleanCode =
       String(code || "")
         .trim()
@@ -3982,7 +3983,7 @@ socket.on(
 
     if (!cleanCode) {
       socket.emit(
-        "tournamentError",
+        errorEvent,
         {
           message:
             "Tournament code is required."
@@ -3997,7 +3998,7 @@ socket.on(
 
     if (!tournament) {
       socket.emit(
-        "tournamentError",
+        errorEvent,
         {
           message:
             "Tournament not found or already closed."
@@ -4016,11 +4017,11 @@ socket.on(
 const identities = tournamentIdentities.get(cleanCode);
 
 if (
-  !identity ||
-  identities?.organizer !== identity
+  !admin && (!identity ||
+  identities?.organizer !== identity)
 ) {
       socket.emit(
-        "tournamentError",
+        errorEvent,
         {
           message:
             "Only the organizer can close the tournament."
@@ -4047,7 +4048,7 @@ try {
 } catch (error) {
   console.error("Tournament delete error:", error);
 
-  socket.emit("tournamentError", {
+  socket.emit(errorEvent, {
     message: "Unable to close tournament. Please try again."
   });
 
@@ -4174,10 +4175,12 @@ connectedSocket.tournamentCode =
 
     console.log(
   `🏁 Tournament closed: ${cleanCode} ` +
-  `by ${tournament.organizer}`
+  `by ${admin ? "administrator" : tournament.organizer}`
 );
+    if (admin) socket.emit("adminTournamentClosed", {code: cleanCode, message: "Tournament closed."});
   }
-);
+  socket.on("closeTournament", payload => closeTournamentRequest(payload));
+  socket.on("adminCloseTournament", payload => closeTournamentRequest(payload, true));
 
   // ===============================
   // JOIN TOURNAMENT MATCH ROOM
@@ -6546,9 +6549,12 @@ ${message}
 const PORT = process.env.PORT || 3002;
 
 
+const officialAdmin = require("./official-tournament-server")({pool});
+
 async function startServer() {
   try {
     await initializeTournamentDatabase();
+    await officialAdmin.initialize();
     await loadTournamentsFromDatabase();
 
     server.listen(PORT, () => {
