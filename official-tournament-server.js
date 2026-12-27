@@ -488,24 +488,23 @@ module.exports = ({ pool }) => ({
       const result = await pool.query(`
         DELETE FROM gomoku_official_championships
         WHERE id = $1
-          AND status = 'draft'
+          AND status IN ('draft', 'cancelled')
         RETURNING id
       `, [d.id]);
 
       if (!result.rowCount) {
-
         return ack({
           success: false,
           message:
-            'Only draft championships can be deleted.'
+            'Only draft or cancelled championships can be deleted.'
         });
-
       }
 
       ack({
         success: true,
-        message: 'Championship draft deleted.'
+        message: 'Championship permanently deleted.'
       });
+
     });
 
   }
