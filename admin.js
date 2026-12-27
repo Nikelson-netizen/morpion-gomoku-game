@@ -1014,21 +1014,89 @@ function deleteOfficialDraft(item) {
 
   if (!ready()) return;
 
-  const confirmation = window.prompt(
-    `Delete draft "${item.name}"?\n\n` +
-    'Type DELETE to confirm.'
+  const existing = document.getElementById(
+    'officialDeleteDialog'
   );
 
-  if (confirmation !== 'DELETE') return;
+  if (existing) existing.remove();
 
-  officialRequest(
-    'officialAdminDelete',
-    { id: item.id },
-    () => {
-      clearOfficialEditMode();
-      loadOfficial();
-    }
-  );
+  const dialog = document.createElement('dialog');
+
+  dialog.id = 'officialDeleteDialog';
+  dialog.style.cssText =
+    'padding:24px;border:1px solid #ccc;' +
+    'border-radius:12px;width:90%;max-width:420px;';
+
+  const title = document.createElement('h3');
+  title.textContent = 'Delete Championship Draft';
+
+  const message = document.createElement('p');
+  message.textContent =
+    `Permanently delete "${item.name}"? Type DELETE to confirm.`;
+
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.placeholder = 'Type DELETE';
+  input.style.cssText =
+    'width:100%;padding:10px;box-sizing:border-box;';
+
+  const actions = document.createElement('div');
+  actions.style.cssText =
+    'display:flex;gap:10px;margin-top:20px;';
+
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.textContent = 'Cancel';
+
+  const confirm = document.createElement('button');
+  confirm.type = 'button';
+  confirm.className = 'danger';
+  confirm.textContent = 'Delete Permanently';
+  confirm.disabled = true;
+
+  input.addEventListener('input', () => {
+    confirm.disabled =
+      input.value.trim() !== 'DELETE';
+  });
+
+  cancel.addEventListener('click', () => {
+    dialog.close();
+  });
+
+  confirm.addEventListener('click', () => {
+
+    if (input.value.trim() !== 'DELETE') return;
+
+    dialog.close();
+
+    if (!ready()) return;
+
+    officialRequest(
+      'officialAdminDelete',
+      { id: item.id },
+      () => {
+        clearOfficialEditMode();
+        loadOfficial();
+      }
+    );
+  });
+
+  const onDisconnect = () => dialog.close();
+
+  socket.once('disconnect', onDisconnect);
+
+  dialog.addEventListener('close', () => {
+    socket.off('disconnect', onDisconnect);
+    dialog.remove();
+  });
+
+  actions.append(cancel, confirm);
+  dialog.append(title, message, input, actions);
+
+  document.body.appendChild(dialog);
+
+  dialog.showModal();
+  input.focus();
 }
 
 // ============================================
