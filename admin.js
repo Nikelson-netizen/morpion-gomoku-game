@@ -744,6 +744,12 @@ function clearOfficialEditMode() {
   createOfficial.textContent =
     'Save Championship Draft';
 
+  const saveRules = $('saveTournamentRules');
+
+  if (saveRules) {
+    saveRules.disabled = true;
+  }
+
   const cancel = $('cancelOfficialEdit');
 
   if (cancel) {
@@ -919,6 +925,12 @@ function editOfficialChampionship(item) {
 
   officialEditingId = item.id;
 
+  const saveRules = $('saveTournamentRules');
+
+if (saveRules) {
+  saveRules.disabled = false;
+}
+
   $('officialName').value = item.name;
   $('officialCapacity').value = item.capacity;
   $('officialFormat').value = item.format;
@@ -1028,7 +1040,7 @@ function deleteOfficialDraft(item) {
     'border-radius:12px;width:90%;max-width:420px;';
 
   const title = document.createElement('h3');
-  title.textContent = 'Delete Championship Draft';
+  title.textContent = 'Delete Championship';
 
   const message = document.createElement('p');
   message.textContent =
@@ -1288,17 +1300,25 @@ function renderOfficialCard(item) {
     );
   }
 
-  // DELETE DRAFT ONLY
 
-  if (currentStatus === 'draft') {
+  // DELETE DRAFT OR CANCELLED CHAMPIONSHIP
+
+  if (
+    currentStatus === 'draft' ||
+    currentStatus === 'cancelled'
+  ) {
 
     officialButton(
       actions,
-      'Delete Draft',
+      currentStatus === 'draft'
+        ? 'Delete Draft'
+        : 'Delete Permanently',
       'danger',
       () => deleteOfficialDraft(item)
     );
+
   }
+
 
   return card;
 }
@@ -1490,3 +1510,22 @@ createOfficial.addEventListener(
 // ============================================
 // END PHASE 2 ADMIN MANAGEMENT
 // ============================================
+// ============================================
+// SAVE TOURNAMENT RULES
+// ============================================
+
+$('saveTournamentRules')?.addEventListener(
+  'click',
+  () => {
+
+    if (!ready()) return;
+
+    if (!officialEditingId) {
+      return status(
+        'Select a championship to edit first.'
+      );
+    }
+
+    createOfficial.click();
+  }
+);

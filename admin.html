@@ -637,8 +637,22 @@ button:disabled {
   <h2>Tournament Rules</h2>
 
   <div class="notice">
-    Rules are saved with each new championship draft.
-  </div>
+  Select a championship to view or modify its rules.
+</div>
+
+<label for="rulesChampionshipSelect">
+  Select Championship
+</label>
+
+<select id="rulesChampionshipSelect">
+  <option value="">
+    Select a championship
+  </option>
+</select>
+
+<div id="rulesChampionshipInfo" class="notice">
+  No championship selected.
+</div>
 
   <label class="checkbox-row">
 
@@ -790,6 +804,16 @@ button:disabled {
     Rules will be saved when you create a
     championship draft.
   </p>
+  
+<button
+  id="saveTournamentRules"
+  class="action"
+  type="button"
+  style="background:#15803d;color:white;"
+  disabled
+>
+  Save Tournament Rules
+</button>
 
   <button
     class="action"
