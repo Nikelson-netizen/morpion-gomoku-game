@@ -713,3 +713,712 @@ socket.on('disconnect', () => {
 // ============================================
 // END OF GOMOKU ADMIN CENTER
 // ============================================
+
+
+// ============================================
+// OFFICIAL CHAMPIONSHIPS - PHASE 2
+// ============================================
+
+let officialEditingId = null;
+let officialListVersion = 0;
+
+const officialStatusLabels = {
+  draft: 'Draft',
+  published: 'Published',
+  registration_open: 'Registration Open',
+  registration_closed: 'Registration Closed',
+  registration_full: 'Registration Full',
+  in_progress: 'In Progress',
+  finished: 'Finished',
+  cancelled: 'Cancelled'
+};
+
+// ============================================
+// RESET EDIT MODE
+// ============================================
+
+function clearOfficialEditMode() {
+
+  officialEditingId = null;
+
+  createOfficial.textContent =
+    'Save Championship Draft';
+
+  const cancel = $('cancelOfficialEdit');
+
+  if (cancel) {
+    cancel.hidden = true;
+  }
+}
+
+const cancelOfficialEdit =
+  document.createElement('button');
+
+cancelOfficialEdit.id = 'cancelOfficialEdit';
+cancelOfficialEdit.type = 'button';
+cancelOfficialEdit.className =
+  'action official-secondary';
+
+cancelOfficialEdit.textContent = 'Cancel Edit';
+cancelOfficialEdit.hidden = true;
+
+createOfficial.after(cancelOfficialEdit);
+
+cancelOfficialEdit.addEventListener('click', () => {
+
+  if (!ready()) return;
+
+  clearOfficialEditMode();
+
+  $('officialName').value = '';
+
+  status('Edit cancelled.');
+});
+
+socket.on('disconnect', clearOfficialEditMode);
+
+// ============================================
+// SECURE ADMIN REQUEST
+// ============================================
+
+function officialRequest(event, data, callback) {
+
+  if (!ready()) return;
+
+  const version = sessionVersion;
+
+  savingOfficial = true;
+
+  createOfficial.disabled = true;
+  close.disabled = true;
+  reset.disabled = true;
+
+  status('Processing championship request...');
+
+  socket.timeout(15000).emit(
+    event,
+    data,
+    (err, result) => {
+
+      if (
+        !authenticated ||
+        version !== sessionVersion
+      ) {
+        return;
+      }
+
+      savingOfficial = false;
+
+      createOfficial.disabled = false;
+      close.disabled = false;
+      reset.disabled = false;
+
+      if (err) {
+
+        status(
+          'No confirmation received. ' +
+          'Refresh the championship list.'
+        );
+
+        loadOfficial();
+        return;
+      }
+
+      if (!result?.success) {
+
+        status(
+          result?.message ||
+          'Championship request failed.'
+        );
+
+        loadOfficial();
+        return;
+      }
+
+      status(
+        result.message ||
+        'Championship request completed.'
+      );
+
+      if (callback) {
+        callback(result);
+      }
+    }
+  );
+}
+
+// ============================================
+// BUTTON CREATION
+// ============================================
+
+function officialButton(
+  container,
+  label,
+  className,
+  handler,
+  disabled = false
+) {
+
+  const button =
+    document.createElement('button');
+
+  button.type = 'button';
+  button.textContent = label;
+  button.className = className || '';
+  button.disabled = disabled;
+
+  button.addEventListener('click', handler);
+
+  container.appendChild(button);
+
+  return button;
+}
+
+// ============================================
+// CHAMPIONSHIP DETAILS
+// ============================================
+
+function officialDetailsText(item) {
+
+  const r = item.rules || {};
+
+  return [
+    `Name: ${item.name}`,
+    `Status: ${
+      officialStatusLabels[item.status] ||
+      item.status ||
+      'Draft'
+    }`,
+    `Maximum participants: ${item.capacity}`,
+    `Start: ${
+      new Date(item.starts_at).toLocaleString()
+    }`,
+    `Format: ${item.format}`,
+    `Minimum level: ${r.level || 'None'}`,
+    `Minimum points: ${r.points ?? 'None'}`,
+    `Admin approval: ${r.approval ? 'Yes' : 'No'}`,
+    `Personal codes required: ${r.codes ? 'Yes' : 'No'}`,
+    `Notifications: ${r.notify ? 'Yes' : 'No'}`,
+    `Wins per series: ${r.wins}`,
+    `Seconds per turn: ${r.seconds}`,
+    `Absence period: ${r.absence} minutes`,
+    `Additional rules: ${r.extra || 'None'}`,
+    `Internal ID: ${item.id}`
+  ].join('\n');
+}
+
+// ============================================
+// EDIT EXISTING CHAMPIONSHIP
+// ============================================
+
+function editOfficialChampionship(item) {
+
+  if (!ready()) return;
+
+  const r = item.rules || {};
+
+  officialEditingId = item.id;
+
+  $('officialName').value = item.name;
+  $('officialCapacity').value = item.capacity;
+  $('officialFormat').value = item.format;
+
+  const date = new Date(item.starts_at);
+
+  const localDate = new Date(
+    date.getTime() -
+    date.getTimezoneOffset() * 60000
+  );
+
+  $('officialStart').value =
+    localDate.toISOString().slice(0, 16);
+
+  $('requireLevel').checked =
+    Number(r.level) > 0;
+
+  $('qualificationLevel').value =
+    String(r.level || 0);
+
+  $('requirePoints').checked =
+    r.points !== null &&
+    r.points !== undefined;
+
+  $('minimumPoints').value =
+    r.points ?? 100;
+
+  $('manualApproval').checked =
+    Boolean(r.approval);
+
+  $('autoCode').checked =
+    Boolean(r.codes);
+
+  $('autoNotify').checked =
+    Boolean(r.notify);
+
+  $('seriesWins').value = r.wins ?? 4;
+  $('turnSeconds').value = r.seconds ?? 120;
+  $('absenceMinutes').value = r.absence ?? 10;
+  $('customRules').value = r.extra || '';
+
+  previewRules();
+
+  createOfficial.textContent =
+    'Save Championship Changes';
+
+  cancelOfficialEdit.hidden = false;
+
+  showPanel('official');
+
+  $('officialName').scrollIntoView({
+    behavior: 'smooth',
+    block: 'center'
+  });
+
+  status(`Editing championship: ${item.name}`);
+}
+
+// ============================================
+// CHANGE CHAMPIONSHIP STATUS
+// ============================================
+
+function changeOfficialStatus(item, action, label) {
+
+  if (!ready()) return;
+
+  const confirmed = window.confirm(
+    `${label}?\n\n` +
+    `Championship: ${item.name}\n\n` +
+    'Confirm this administrative action.'
+  );
+
+  if (!confirmed) return;
+
+  officialRequest(
+    'officialAdminAction',
+    {
+      id: item.id,
+      action
+    },
+    () => {
+      clearOfficialEditMode();
+      loadOfficial();
+    }
+  );
+}
+
+// ============================================
+// DELETE DRAFT
+// ============================================
+
+function deleteOfficialDraft(item) {
+
+  if (!ready()) return;
+
+  const confirmation = window.prompt(
+    `Delete draft "${item.name}"?\n\n` +
+    'Type DELETE to confirm.'
+  );
+
+  if (confirmation !== 'DELETE') return;
+
+  officialRequest(
+    'officialAdminDelete',
+    { id: item.id },
+    () => {
+      clearOfficialEditMode();
+      loadOfficial();
+    }
+  );
+}
+
+// ============================================
+// RENDER CHAMPIONSHIP CARD
+// ============================================
+
+function renderOfficialCard(item) {
+
+  const currentStatus =
+    item.status || 'draft';
+
+  const card = document.createElement('div');
+
+  card.className = 'official-card';
+
+  const title = document.createElement('h3');
+
+  title.textContent = item.name;
+
+  card.appendChild(title);
+
+  const badge = document.createElement('span');
+
+  badge.className = 'official-status';
+
+  if (Object.hasOwn(
+    officialStatusLabels,
+    currentStatus
+  )) {
+    badge.classList.add(currentStatus);
+  }
+
+  badge.textContent =
+    officialStatusLabels[currentStatus] ||
+    currentStatus;
+
+  card.appendChild(badge);
+
+  const summary = document.createElement('div');
+
+  summary.className = 'official-details';
+
+  summary.textContent = [
+    `Maximum participants: ${item.capacity}`,
+    `Format: ${item.format}`,
+    `Minimum level: ${item.rules?.level || 'None'}`,
+    `Minimum points: ${item.rules?.points ?? 'None'}`,
+    `Start: ${
+      new Date(item.starts_at).toLocaleString()
+    }`,
+    'Code generation: Not connected yet'
+  ].join('\n');
+
+  card.appendChild(summary);
+
+  const actions = document.createElement('div');
+
+  actions.className = 'official-actions';
+
+  card.appendChild(actions);
+
+  // VIEW DETAILS
+
+  officialButton(
+    actions,
+    'View Details',
+    'official-secondary',
+    () => {
+
+      officialRequest(
+        'officialAdminDetails',
+        { id: item.id },
+        result => {
+          window.alert(
+            officialDetailsText(result.item)
+          );
+        }
+      );
+    }
+  );
+
+  // EDIT
+
+  if (
+    currentStatus === 'draft' ||
+    currentStatus === 'published'
+  ) {
+
+    officialButton(
+      actions,
+      'Edit Championship',
+      '',
+      () => editOfficialChampionship(item)
+    );
+  }
+
+  // PUBLISH
+
+  if (currentStatus === 'draft') {
+
+    officialButton(
+      actions,
+      'Publish Championship',
+      'official-success',
+      () => changeOfficialStatus(
+        item,
+        'publish',
+        'Publish championship'
+      )
+    );
+  }
+
+  // OPEN REGISTRATION
+  // Disabled until player registration is ready.
+
+  if (
+    currentStatus === 'published' ||
+    currentStatus === 'registration_closed'
+  ) {
+
+    officialButton(
+      actions,
+      'Open Registration',
+      'official-success',
+      () => {},
+      true
+    );
+  }
+
+  // CLOSE REGISTRATION
+
+  if (currentStatus === 'registration_open') {
+
+    officialButton(
+      actions,
+      'Close Registration',
+      'warning-button',
+      () => changeOfficialStatus(
+        item,
+        'close',
+        'Close registration'
+      )
+    );
+  }
+
+  // START CHAMPIONSHIP
+  // Disabled until match engine is connected.
+
+  if (currentStatus === 'registration_closed') {
+
+    officialButton(
+      actions,
+      'Start Championship',
+      'official-success',
+      () => {},
+      true
+    );
+  }
+
+  // FINISH CHAMPIONSHIP
+
+  if (currentStatus === 'in_progress') {
+
+    officialButton(
+      actions,
+      'End Championship',
+      'warning-button',
+      () => {},
+      true
+    );
+  }
+
+  // CANCEL CHAMPIONSHIP
+
+  if (
+    currentStatus !== 'finished' &&
+    currentStatus !== 'cancelled'
+  ) {
+
+    officialButton(
+      actions,
+      'Cancel Championship',
+      'danger',
+      () => changeOfficialStatus(
+        item,
+        'cancel',
+        'Cancel championship'
+      )
+    );
+  }
+
+  // DELETE DRAFT ONLY
+
+  if (currentStatus === 'draft') {
+
+    officialButton(
+      actions,
+      'Delete Draft',
+      'danger',
+      () => deleteOfficialDraft(item)
+    );
+  }
+
+  return card;
+}
+
+// ============================================
+// REPLACE OFFICIAL CHAMPIONSHIP LIST
+// ============================================
+
+loadOfficial = function () {
+
+  if (!authenticated || !socket.connected) {
+    return;
+  }
+
+  const version = sessionVersion;
+  const requestVersion = ++officialListVersion;
+  const list = $('officialList');
+
+  list.textContent = 'Loading championships...';
+
+  socket.timeout(10000).emit(
+    'officialAdminList',
+    {},
+    (err, result) => {
+
+      if (
+        !authenticated ||
+        version !== sessionVersion ||
+        requestVersion !== officialListVersion
+      ) {
+        return;
+      }
+
+      if (
+        err ||
+        !result?.success ||
+        !Array.isArray(result.items)
+      ) {
+
+        list.textContent =
+          result?.message ||
+          'Unable to load championships.';
+
+        return;
+      }
+
+      list.replaceChildren();
+
+      if (!result.items.length) {
+
+        list.textContent =
+          'No official championships created yet.';
+
+        return;
+      }
+
+      for (const item of result.items) {
+
+        list.appendChild(
+          renderOfficialCard(item)
+        );
+      }
+    }
+  );
+};
+
+// ============================================
+// REFRESH CHAMPIONSHIPS
+// ============================================
+
+$('refreshOfficialBtn')?.addEventListener(
+  'click',
+  () => {
+
+    if (!ready()) return;
+
+    loadOfficial();
+  }
+);
+
+// ============================================
+// SAVE EDITED CHAMPIONSHIP
+// ============================================
+
+createOfficial.addEventListener(
+  'click',
+  event => {
+
+    if (!officialEditingId) return;
+
+    // Prevent original draft creation handler.
+
+    event.preventDefault();
+    event.stopImmediatePropagation();
+
+    if (!ready()) return;
+
+    const name =
+      $('officialName').value.trim();
+
+    const capacity = readInteger(
+      'officialCapacity', 2, 2147483647
+    );
+
+    const start = new Date(
+      $('officialStart').value
+    );
+
+    const level = $('requireLevel').checked
+      ? readInteger('qualificationLevel', 1, 5)
+      : 0;
+
+    const points = $('requirePoints').checked
+      ? readInteger('minimumPoints', 0, 100000000)
+      : null;
+
+    const wins =
+      readInteger('seriesWins', 1, 100);
+
+    const seconds =
+      readInteger('turnSeconds', 1, 86400);
+
+    const absence =
+      readInteger('absenceMinutes', 0, 10080);
+
+    if (
+      !name ||
+      name.length > 100 ||
+      capacity === null ||
+      !Number.isFinite(start.getTime()) ||
+      start.getTime() <= Date.now() ||
+      level === null ||
+      (
+        $('requirePoints').checked &&
+        points === null
+      ) ||
+      wins === null ||
+      seconds === null ||
+      absence === null
+    ) {
+
+      return status(
+        'Check all championship settings.'
+      );
+    }
+
+    const data = {
+      id: officialEditingId,
+      name,
+      capacity,
+      start: start.toISOString(),
+      format: $('officialFormat').value,
+
+      rules: {
+        level,
+        points,
+        approval: $('manualApproval').checked,
+        codes: $('autoCode').checked,
+        notify: $('autoNotify').checked,
+        wins,
+        seconds,
+        absence,
+        extra: $('customRules').value.trim()
+      }
+    };
+
+    if (!window.confirm(
+      `Save changes to "${name}"?`
+    )) {
+      return;
+    }
+
+    officialRequest(
+      'officialAdminUpdate',
+      data,
+      () => {
+
+        clearOfficialEditMode();
+
+        $('officialName').value = '';
+
+        loadOfficial();
+      }
+    );
+  },
+  true
+);
+
+// ============================================
+// END PHASE 2 ADMIN MANAGEMENT
+// ============================================

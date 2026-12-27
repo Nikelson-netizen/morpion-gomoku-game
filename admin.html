@@ -523,7 +523,102 @@ button:disabled {
     Save Championship Draft
   </button>
 
-  <h3>Saved Championships</h3>
+  
+<h3>Saved Championships</h3>
+
+<div class="info">
+  Manage your official championships here.
+  Qualification codes will only be generated
+  when registration is open and the
+  qualification system is enabled.
+</div>
+
+<button
+  id="refreshOfficialBtn"
+  class="action"
+  type="button"
+>
+  Refresh Championships
+</button>
+
+<style>
+.official-card {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  padding: 20px;
+  margin-top: 18px;
+  overflow-wrap: anywhere;
+}
+
+.official-card h3 {
+  margin: 0 0 12px;
+  color: #172033;
+}
+
+.official-status {
+  display: inline-block;
+  padding: 7px 12px;
+  border-radius: 20px;
+  background: #e2e8f0;
+  color: #334155;
+  font-weight: bold;
+  margin-bottom: 12px;
+}
+
+.official-status.registration_open {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.official-status.published {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.official-status.finished {
+  background: #e0e7ff;
+  color: #3730a3;
+}
+
+.official-status.cancelled {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.official-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-top: 18px;
+}
+
+.official-actions button {
+  font-size: 13px;
+  padding: 11px 15px;
+}
+
+.official-details {
+  white-space: pre-wrap;
+  line-height: 1.8;
+  margin-top: 15px;
+}
+
+.official-success {
+  background: #15803d;
+}
+
+.official-secondary {
+  background: #475569;
+}
+
+@media (max-width: 600px) {
+  .official-actions button {
+    width: 100%;
+  }
+}
+</style>
+
 
   <div id="officialList">
     No championship list loaded.
