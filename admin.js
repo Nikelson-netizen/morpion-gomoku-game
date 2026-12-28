@@ -1367,6 +1367,8 @@ loadOfficial = function () {
 
       list.replaceChildren();
 
+      updateRulesChampionshipSelect(result.items);
+
       if (!result.items.length) {
 
         list.textContent =
@@ -1529,3 +1531,141 @@ $('saveTournamentRules')?.addEventListener(
     createOfficial.click();
   }
 );
+
+
+ 
+// ============================================
+// TOURNAMENT RULES - CHAMPIONSHIP SELECTOR
+// ============================================
+
+let rulesChampionships = [];
+
+function updateRulesChampionshipSelect(items) {
+
+  rulesChampionships = items;
+
+  const select = $('rulesChampionshipSelect');
+
+  if (!select) return;
+
+  select.replaceChildren();
+
+  select.add(
+    new Option('Select a championship', '')
+  );
+
+  for (const item of items) {
+
+    const label =
+      officialStatusLabels[item.status] ||
+      item.status ||
+      'Draft';
+
+    select.add(
+      new Option(
+        `${item.name} — ${label}`,
+        item.id
+      )
+    );
+  }
+
+  select.value = officialEditingId || '';
+
+  $('saveTournamentRules').disabled =
+    !officialEditingId || !select.value;
+
+  $('rulesChampionshipInfo').textContent =
+    select.value
+      ? `Selected championship: ${
+          select.selectedOptions[0].textContent
+        }`
+      : 'No championship selected.';
+}
+
+// ============================================
+// SELECT AND LOAD CHAMPIONSHIP RULES
+// ============================================
+
+$('rulesChampionshipSelect').addEventListener(
+  'change',
+  function () {
+
+    if (!ready()) {
+      this.value = officialEditingId || '';
+      return;
+    }
+
+    const item = rulesChampionships.find(
+      championship =>
+        String(championship.id) === this.value
+    );
+
+    if (!item) {
+
+      clearOfficialEditMode();
+
+      $('officialName').value = '';
+
+      $('rulesChampionshipInfo').textContent =
+        'No championship selected.';
+
+      return;
+    }
+
+    const editable =
+      item.status === 'draft' ||
+      item.status === 'published';
+
+    if (!editable) {
+
+      clearOfficialEditMode();
+
+      $('rulesChampionshipInfo').textContent =
+        `${item.name}: Rules cannot be modified ` +
+        'in the current championship status.';
+
+      return;
+    }
+
+    editOfficialChampionship(item);
+
+    showPanel('rules');
+
+    $('rulesChampionshipInfo').textContent =
+      `${item.name} — ${item.capacity} participants`;
+
+    $('saveTournamentRules').disabled = false;
+
+    status(`Editing rules for: ${item.name}`);
+  }
+);
+
+// ============================================
+// REFRESH SELECTOR WHEN OPENING RULES
+// ============================================
+
+document.querySelectorAll('[data-panel="rules"]')
+  .forEach(button => {
+
+    button.addEventListener('click', () => {
+
+      if (!authenticated) return;
+
+      loadOfficial();
+    });
+  });
+
+// ============================================
+// CLEAR SELECTOR AFTER LOGOUT
+// ============================================
+
+socket.on('disconnect', () => {
+
+  rulesChampionships = [];
+
+  updateRulesChampionshipSelect([]);
+});
+
+// ============================================
+// END TOURNAMENT RULES SELECTOR
+// ============================================
